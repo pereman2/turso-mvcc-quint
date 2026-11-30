@@ -1,0 +1,64 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index e6e2160..45465db 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1329,7 +1329,13 @@ impl Connection {
+         //
+         // from now on we must be very careful with errors propagation
+         // in order to not accidentally keep read transaction opened
++        // Gap 24 fix: take the blocking-checkpoint gate before the pager read
++        // mark, as a fresh MVCC begin does (begin_fresh_mvcc_tx). Without it a
++        // B checkpoint can publish durable_txid_max and then fail at
++        // CheckpointWal under this pin, and GC drops deletes this read needs.
++        let _gate = ReparseCheckpointGate::acquire(self)?;
+         pager.begin_read_tx()?;
++        crate::probe_hooks::after_reparse_pin();
+         self.set_tx_state(TransactionState::Read);
+ 
+         let reparse_result = self.reparse_schema();
+@@ -1385,7 +1391,13 @@ impl Connection {
+         let pager = self.pager.load().clone();
+         pager.clear_page_cache(false);
+         pager.set_schema_cookie(None);
++        // Gap 24 fix: take the blocking-checkpoint gate before the pager read
++        // mark, as a fresh MVCC begin does (begin_fresh_mvcc_tx). Without it a
++        // B checkpoint can publish durable_txid_max and then fail at
++        // CheckpointWal under this pin, and GC drops deletes this read needs.
++        let _gate = ReparseCheckpointGate::acquire(self)?;
+         pager.begin_read_tx()?;
++        crate::probe_hooks::after_reparse_pin();
+         self.set_tx_state(TransactionState::Read);
+ 
+         let reparse_result = self.reparse_schema();
+@@ -5589,3 +5601,31 @@ mod shuttle_encryption_tests {
+         }
+     }
+ }
++
++/// Holds the blocking-checkpoint read gate for a schema reparse (gap 24 fix).
++/// It is dropped after the reparse ends its pager read transaction.
++struct ReparseCheckpointGate(
++    Option<(
++        Arc<crate::MvStore>,
++        crate::mvcc::database::CheckpointReadLockState,
++    )>,
++);
++
++impl ReparseCheckpointGate {
++    fn acquire(conn: &Connection) -> Result<Self> {
++        let mv_store = conn.mv_store();
++        let Some(mv) = mv_store.as_ref() else {
++            return Ok(Self(None));
++        };
++        let guard = mv.try_acquire_checkpoint_read_guard_for_fresh_mvcc_begin()?;
++        Ok(Self(Some((mv.clone(), guard))))
++    }
++}
++
++impl Drop for ReparseCheckpointGate {
++    fn drop(&mut self) {
++        if let Some((mv, guard)) = self.0.take() {
++            mv.release_unadopted_checkpoint_read_guard(guard);
++        }
++    }
++}

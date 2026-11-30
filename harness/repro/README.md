@@ -55,6 +55,41 @@ cd <turso>
 cargo test -p turso_core --lib probe_mode_b -- --nocapture --test-threads=1
 ```
 
+## mode-b-reparse-pin.patch and mode-b-reparse-gate-fix.patch
+
+`mode-b-reparse-pin.patch` applies to turso main at `4874c76` (2026-11-30).
+It adds `tests/integration/mvcc/gap24_probe.rs` and one test-only hook,
+`turso_core::probe_hooks::set_after_reparse_pin`, which runs a closure right
+after a schema reparse takes its pager read mark (`maybe_reparse_schema` and
+`force_reparse_schema_inner` in `core/connection.rs`). The hook stands for a
+thread switch there. It is not meant for merge. The flag
+`experimental_mvcc_passive_checkpoint` is off (mode B).
+
+| Test | Row or gap | Expected | Actual on 4874c76 |
+|---|---|---|---|
+| `gap24_reparse_window_b_checkpoint_busy_then_gc` | Row 24, gap 24 | After `DROP TABLE x`, `force_reparse_schema_without_publish` gives a schema with no `x` | In the hook the checkpoint returns `Busy` and GC drops 1 version. The connection schema has `x` |
+| `gap24_reparse_window_b_checkpoint_busy_no_gc` | Control | The same with no GC | Passes |
+| `gap24_direct_pin_user_row` | Row 24 | The probe of `mode-b-pager-pin.patch`, ported | The reader reads the deleted row `(1, 'a')` |
+| `gap24_direct_pin_schema_row` | Row 24 | A pinned reader does not list a dropped table | It lists `x` in `sqlite_schema` |
+
+Each test that fails failed in 3 of 3 runs, and the control passed in 3 of 3.
+
+`mode-b-reparse-gate-fix.patch` applies on top of it. Both reparse
+paths take the blocking-checkpoint read gate before the pin and release it
+after the pager read ends. With it, the two reparse tests pass in 3 of 3 runs,
+and the two direct-pin tests still fail, because they do not go through a
+reparse. `cargo test -p core_tester --test integration_tests mvcc::` gives
+532 passed, 8 ignored and 2 failed (the two direct-pin tests).
+
+```bash
+git -C <turso> checkout 4874c76
+git -C <turso> apply <this repo>/harness/repro/mode-b-reparse-pin.patch
+cd <turso>
+cargo test -p core_tester --test integration_tests gap24_ -- --nocapture --test-threads=1
+git apply <this repo>/harness/repro/mode-b-reparse-gate-fix.patch
+cargo test -p core_tester --test integration_tests gap24_ -- --nocapture --test-threads=1
+```
+
 ## sync-object-map-11501.patch
 
 The patch applies to turso main at `ae2cb7388`. It adds one test to

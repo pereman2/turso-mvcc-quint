@@ -1,0 +1,196 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index e6e2160..f46abfc 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1330,6 +1330,7 @@ impl Connection {
+         // from now on we must be very careful with errors propagation
+         // in order to not accidentally keep read transaction opened
+         pager.begin_read_tx()?;
++        crate::probe_hooks::after_reparse_pin();
+         self.set_tx_state(TransactionState::Read);
+ 
+         let reparse_result = self.reparse_schema();
+@@ -1386,6 +1387,7 @@ impl Connection {
+         pager.clear_page_cache(false);
+         pager.set_schema_cookie(None);
+         pager.begin_read_tx()?;
++        crate::probe_hooks::after_reparse_pin();
+         self.set_tx_state(TransactionState::Read);
+ 
+         let reparse_result = self.reparse_schema();
+diff --git a/core/lib.rs b/core/lib.rs
+index 5e90747..bee4b18 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -12,6 +12,27 @@
+ )]
+ #![recursion_limit = "256"]
+ 
++
++/// Probe hook for gap 24 of turso-mvcc-quint (not for merge). A test sets a
++/// closure, and the next schema reparse on this thread runs it right after the
++/// reparse takes its pager read mark. It stands for a thread switch there.
++#[doc(hidden)]
++pub mod probe_hooks {
++    use std::cell::RefCell;
++    thread_local! {
++        static AFTER_REPARSE_PIN: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
++    }
++    pub fn set_after_reparse_pin(f: impl FnOnce() + 'static) {
++        AFTER_REPARSE_PIN.with(|h| *h.borrow_mut() = Some(Box::new(f)));
++    }
++    pub(crate) fn after_reparse_pin() {
++        let f = AFTER_REPARSE_PIN.with(|h| h.borrow_mut().take());
++        if let Some(f) = f {
++            f();
++        }
++    }
++}
++
+ pub mod alloc;
+ pub use turso_ast as ast;
+ pub mod busy;
+diff --git a/tests/integration/mvcc/gap24_probe.rs b/tests/integration/mvcc/gap24_probe.rs
+new file mode 100644
+index 0000000..0579bd1
+--- /dev/null
++++ b/tests/integration/mvcc/gap24_probe.rs
+@@ -0,0 +1,126 @@
++//! Gap 24 of turso-mvcc-quint: a schema reparse pins a WAL read mark before it
++//! takes the blocking-checkpoint gate. A B checkpoint (passive flag off) that
++//! runs in that window writes and publishes durable_txid_max, then returns Busy
++//! at CheckpointWal because of the pin. GC Rule 2 B form then drops the delete
++//! of the sqlite_schema row, and the reparse reads the old B-tree row at its
++//! old mark: a dropped table comes back in the schema of the connection.
++//!
++//! The reparse runs through the public API
++//! (`Connection::force_reparse_schema_without_publish`). The only test-only
++//! part is the hook `probe_hooks::set_after_reparse_pin`, which runs the other
++//! connections' steps at the point where a thread switch would run them.
++//! `gc_incremental` is the GC that every commit runs when `should_gc()` is true
++//! (core/mvcc/database/mod.rs, CommitState after the log write).
++//!
++//! Run: cargo test -p core_tester --test integration_tests gap24_ -- --nocapture --test-threads=1
++
++use super::checkpoint::get_rows;
++use super::test_db::MvccTestDbNoConn;
++
++fn setup(db: &MvccTestDbNoConn) -> std::sync::Arc<turso_core::Connection> {
++    let w = db.connect();
++    w.execute("CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT)").unwrap();
++    w.execute("CREATE TABLE x(a INTEGER)").unwrap();
++    w.execute("INSERT INTO x VALUES (42)").unwrap();
++    w.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
++    w
++}
++
++fn run(with_gc: bool) -> (Option<String>, bool, bool) {
++    let db = MvccTestDbNoConn::new_with_random_db();
++    let w = setup(&db);
++    let mv = db.get_mvcc_store();
++    let r = db.connect();
++    assert!(r.prepare("SELECT a FROM x").is_ok());
++    w.execute("DROP TABLE x").unwrap();
++    let ck_result = std::rc::Rc::new(std::cell::RefCell::new(None));
++    {
++        let w = w.clone();
++        let mv = mv.clone();
++        let ck_result = ck_result.clone();
++        turso_core::probe_hooks::set_after_reparse_pin(move || {
++            let ck = w.execute("PRAGMA wal_checkpoint(TRUNCATE)");
++            let dropped = if with_gc { mv.gc_incremental(1000) } else { 0 };
++            println!("in the reparse window: checkpoint = {ck:?}, gc dropped {dropped}");
++            *ck_result.borrow_mut() = Some(format!("{ck:?}"));
++        });
++    }
++    r.force_reparse_schema_without_publish().unwrap();
++    let in_schema = r.with_schema(0, |s| {
++        s.get_table(turso_core::NamespaceId::ROOT, "x").is_some()
++    });
++    println!("right after the reparse, the connection schema has x: {in_schema}");
++    let sees_x = r.prepare("SELECT a FROM x").is_ok();
++    println!("after the reparse, the reader can prepare SELECT a FROM x: {sees_x}");
++    if sees_x {
++        println!("rows: {:?}", r.prepare("SELECT a FROM x").map(|_| get_rows(&r, "SELECT a FROM x")));
++    }
++    let res = ck_result.borrow().clone();
++    (res, in_schema, sees_x)
++}
++
++/// Code today: fails. The reparse installs the dropped table x.
++#[test]
++fn gap24_reparse_window_b_checkpoint_busy_then_gc() {
++    let (ck, in_schema, sees_x) = run(true);
++    assert!(ck.as_deref().is_some_and(|c| c.contains("Busy")), "checkpoint: {ck:?}");
++    assert!(!sees_x, "a later prepare sees the dropped table x");
++    assert!(!in_schema, "the reparse installed the dropped table x in the connection schema");
++}
++
++/// Control: the same steps without the GC. The tombstone in the chain shadows
++/// the B-tree row, so the reparse is right.
++#[test]
++fn gap24_reparse_window_b_checkpoint_busy_no_gc() {
++    let (ck, in_schema, sees_x) = run(false);
++    assert!(ck.as_deref().is_some_and(|c| c.contains("Busy")), "checkpoint: {ck:?}");
++    assert!(!sees_x && !in_schema, "control: the reparse brought back the dropped table x");
++}
++
++/// The probe of turso main 2827d0cc1, ported: a direct pager pin, a delete of a
++/// user row, a TRUNCATE checkpoint that returns Busy, GC, then a SELECT on the
++/// pinned connection.
++#[test]
++fn gap24_direct_pin_user_row() {
++    let db = MvccTestDbNoConn::new_with_random_db();
++    let w = db.connect();
++    let mv = db.get_mvcc_store();
++    w.execute("CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT)").unwrap();
++    w.execute("INSERT INTO t VALUES (1, 'a')").unwrap();
++    w.execute("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
++    let r = db.connect();
++    let rp = r.get_pager();
++    rp.begin_read_tx().unwrap();
++    println!("reader pinned at {:?}", rp.wal_pos());
++    w.execute("DELETE FROM t WHERE k = 1").unwrap();
++    let ck = w.execute("PRAGMA wal_checkpoint(TRUNCATE)");
++    println!("ckpt 2: {ck:?}; snapshot {:?}", mv.debug_gc_snapshot());
++    let dropped = mv.gc_incremental(1000);
++    println!("gc dropped {dropped}; snapshot {:?}", mv.debug_gc_snapshot());
++    let rows = get_rows(&r, "SELECT k, v FROM t");
++    println!("reader rows: {rows:?}, pager at {:?}", rp.wal_pos());
++    rp.end_read_tx();
++    assert!(rows.is_empty(), "reader saw a deleted row: {rows:?}");
++}
++
++/// Direct pin, DROP TABLE, failed checkpoint, GC, then a read of sqlite_schema
++/// on the pinned connection.
++#[test]
++fn gap24_direct_pin_schema_row() {
++    let db = MvccTestDbNoConn::new_with_random_db();
++    let w = setup(&db);
++    let mv = db.get_mvcc_store();
++    let r = db.connect();
++    let rp = r.get_pager();
++    rp.begin_read_tx().unwrap();
++    w.execute("DROP TABLE x").unwrap();
++    let ck = w.execute("PRAGMA wal_checkpoint(TRUNCATE)");
++    let dropped = mv.gc_incremental(1000);
++    println!("ckpt: {ck:?}, gc dropped {dropped}");
++    let rows = get_rows(&r, "SELECT name FROM sqlite_schema");
++    println!("pinned reader sqlite_schema names: {rows:?}");
++    rp.end_read_tx();
++    let rows2 = get_rows(&r, "SELECT name FROM sqlite_schema");
++    println!("after unpin: {rows2:?}");
++    assert_eq!(rows.len(), rows2.len(), "pinned reader saw a dropped schema row");
++}
+diff --git a/tests/integration/mvcc/mod.rs b/tests/integration/mvcc/mod.rs
+index 9461ec4..cc3a526 100644
+--- a/tests/integration/mvcc/mod.rs
++++ b/tests/integration/mvcc/mod.rs
+@@ -4,6 +4,7 @@ mod concurrent_inserts;
+ #[cfg(debug_assertions)]
+ mod cost_scaling;
+ mod database;
++mod gap24_probe;
+ mod group_commit;
+ mod hermitage;
+ mod logical_log;
