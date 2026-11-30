@@ -142,8 +142,11 @@ bug-traces:
 recovery:
 	@$(MAKE) --no-print-directory check variants SPECS=MvccRecovery
 
+# quint typecheck accepts a configs module that leaves out a const of its
+# spec, so the script checks that too.
 typecheck:
-	@set -e; for spec in $(SPECS); do $(QUINT) typecheck $${spec}Configs.qnt; done
+	@set -e; for spec in $(SPECS); do $(QUINT) typecheck $${spec}Configs.qnt; \
+	  python3 ../scripts/check-config-consts.py $${spec}.qnt $${spec}Configs.qnt; done
 
 clean:
 	rm -rf states/ traces/ _apalache-out/
