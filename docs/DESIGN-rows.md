@@ -788,6 +788,9 @@ include the flag `gcDroppedB` that `NeverGcDropsB` reads.
 | `blockingFailTruncatesLog` | `RecoveryCorrect` fails | 219 | 41 | No prediction |
 | `blockingPagerPin` | `ReadsCorrect` fails | 48,470 | 40 | Right |
 | `blockingPagerPinFixed` | No error | 2,009,967 | 100 | Right |
+| `blockingPagerPinGateFirst` | No error | 1,495,149 | 69 | Right |
+| `reachGateFirstDropsUnbackfilled` | `NeverDropsUnbackfilledChange` fails | 3,500 | 13 | Right |
+| `reachPinDropsUnbackfilled` | `NeverDropsUnbackfilledChange` fails | 8,217 | 16 | Right |
 | `blockingMainNoFallThrough` | No error | 563,686 | 48 | Right |
 | `reachBlockingFallThrough` | `NeverFallsThrough` fails | 1,855 | 42 | Right |
 | `reachBlockingDropsSuperseded` | `NeverBlockingDropsSuperseded` fails | 1,082 | 43 | Right |
@@ -877,11 +880,41 @@ with `pager.begin_read_tx()`, deletes the row, and runs the checkpoint again.
 That checkpoint returns `Busy` after the publish. `gc_incremental` drops the
 delete, and the reader then reads the deleted row. The control without the GC
 reads no row. `FINDINGS.md` row 24 gives the verdict. The probe pins the mark
-with a direct call. A trigger through a public API is not shown.
+with a direct call. On turso main 4874c76 the same read happens through a
+public API, with one forced thread switch: see "Gate first" below.
 
 The replay of the bug trace on the engine at the pinned rev 0c9fe0dd9 fails
 at step 16 with `WrongRead`. Step 16 is the first read of the new reader
 (`blocking_pager_pin_trace_shows_wrong_read` in `harness/mbt_tests/rows.rs`).
+
+### Gate first
+
+The pin without a gate comes from a schema reparse: `maybe_reparse_schema`
+and `force_reparse_schema_without_publish` call `pager.begin_read_tx()`
+(connection.rs:1332 and :1388 on main 4874c76) before their schema query
+takes the gate (`begin_fresh_mvcc_tx`, execute.rs:4587-4636). A Rust test
+drives the public reparse and runs the failing pass and GC at that point. The
+reparse then puts a dropped table in the connection schema (`FINDINGS.md` row
+24).
+
+The fix that matches the engine is to take the gate before the pin, as a fresh
+MVCC begin does. In the model that is `PagerPinsWithoutGate = false`. A pass
+can still fail after its publish, because a raw WAL reader (`wal_get_frame`)
+or an I/O error can make `CheckpointWal` fail, so the check turns on
+`CheckpointFailures`. That is `blockingPagerPinGateFirst` (the constants of
+`blockingFailAfterPublish`, with the read and recovery invariants). It finds
+no error. `NeverDropsUnbackfilledChange` says that no key has an empty chain
+while the database file and the WAL disagree on it, which is the state just
+before the wrong read of `blockingPagerPin`. It fails in
+`reachGateFirstDropsUnbackfilled` and in `reachPinDropsUnbackfilled`, at a
+`Gc` step. So with the fix GC still drops the delete, and every reader still
+reads right, because no reader holds a mark below that frame. These three runs
+and `blockingPagerPin` (61,653 states) ran on 2026-11-30 on a Linux container
+with 4 workers, so their times are not comparable with the Mac rows.
+
+The Rust form of the fix is `harness/repro/mode-b-reparse-gate-fix.patch`.
+The reparse test passes with it, and the MVCC integration tests of turso pass.
+The trace replay of 2,300 `mbtBlockingGateFirst` traces conforms (`HARNESS.md`).
 
 ### What mode B leaves out
 

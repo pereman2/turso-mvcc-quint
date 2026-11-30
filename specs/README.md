@@ -88,6 +88,10 @@ open reader, checkpoint passes that stop before they complete, and mode T.
   models mode B with readers (Rule 2 B form, Rule 3 with `b <= ckpt_max` and
   the B-tree fall-through read). The "blocking" mode of the sequence spec
   still uses the passive GC rules, which is false for the flag off.
+- The schema reparse of gap 24 is only a pinned reader with no gate
+  (`PagerPinsWithoutGate`), and its gate-first fix is that flag off with
+  `CheckpointFailures` on (`blockingPagerPinGateFirst`). The steps of the
+  reparse, the raw WAL API and `wal_insert_begin` sessions are not modeled.
 - Mode T (flag on plus `PRAGMA wal_checkpoint(TRUNCATE)`) is only partly
   modeled. WAL restart and the blocking final GC sweep are not in the specs.
 - Index rows in modes B and T, index DDL, unique indexes and more than one
@@ -236,7 +240,9 @@ these two fields. `docs/HARNESS.md` describes that test. For a
 spec with a module named `mbt`, `make traces` uses that module, which takes
 only the steps that the engine can take.
 
-For the mode B traces, run `make traces SPECS=MvccPassiveCheckpoint MBT=mbtBlocking`. `make check` and
+For the mode B traces, run `make traces SPECS=MvccPassiveCheckpoint MBT=mbtBlocking`
+(or `MBT=mbtBlockingGateFirst` for the gate-first fix of gap 24, where a pass
+fails after its publish with no reader pinned). `make check` and
 `make variants` skip every module whose name starts with `mbt`.
 
 `make bug-traces` runs the simulator on each variant that must fail, until it

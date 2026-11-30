@@ -11,7 +11,7 @@ This file lists each claim that the docs in this folder make about a bug or a si
 
 A claim that has no Rust test stays a lead. Every result is evidence within the bounds of the model, not proof.
 
-Counts: 8 held up, 8 found by Rust or code reading, 2 refuted, 4 unverified, 11 reproduced known issues (in 5 rows), and 1 simplification evidence.
+Counts: 8 held up, 9 found by Rust or code reading, 2 refuted, 4 unverified, 11 reproduced known issues (in 5 rows), and 1 simplification evidence.
 
 The state counts below come from the docs in this folder. `make bug-traces ONLY=<variant>` writes the trace of a variant to `traces/bugs/<Spec>-<variant>.itf.json`. The trace files are not in git.
 
@@ -40,7 +40,7 @@ The state counts below come from the docs in this folder. `make bug-traces ONLY=
 | 21 | A COMMIT that drops after its record is written becomes `Committed` before any fsync, so readers see a commit that a power loss loses. | `DESIGN-group-commit.md`, Invariants | Held up | Variant `dropCommitsUnsynced` breaks `CommittedDurable` (402 states). The replay of `group-committed-not-durable.itf.json` fails at step 7 with `CommittedNotDurable`. The Rust test `dropped_full_commit_seen_by_reader_survives_power_loss` in `harness/repro/group-commit-rows-21-22.patch` drops a FULL COMMIT at `LogRecordMarkedWritten`. A new reader then sees `[1]`, and the files as a power loss leaves them recover `[]`. It fails 3 of 3 runs on turso main at ae2cb7388. The test changes no engine code. No COMMIT returned success, so this is a read of data that a power loss loses, not a lost acknowledged commit. |
 | 22 | Two thread races also roll back a transaction whose frame is in the log: a drop between the owner check and `log_tx`, and a drop between the read of `log_appended` and `abandon_if_issued`. | `DESIGN-group-commit.md`, Invariants | Held up | `dropResurrects` and the reachability checks `NeverWriteRolledBack` and `NeverRollbackWritten` reach these states in the model. Neither window has a yield point in the engine, so no test on unmodified turso can stop there. `harness/repro/group-commit-rows-21-22.patch` adds a test-only hook (`race_hooks`, `#[cfg(test)]`) at each window, which runs the other connection's code there. With it, `waiter_dropped_between_owner_check_and_log_tx_stays_rolled_back` and `waiter_dropped_while_leader_marks_its_record_stays_rolled_back` show rows `[1]` before a restart and `[1, 2]` after it, 3 of 3 runs each on turso main at ae2cb7388. In both cases the frame of the rolled-back waiter is past the log offset, so a later commit does not overwrite it. On real threads the windows are a few instructions wide. |
 | 23 | A dropped COMMIT does not wait for its own `log_tx` write. If that write lands after the next leader wrote at the same offset, it overwrites an acknowledged frame. | `DESIGN-group-commit.md`, Not modeled | Refuted | `Statement::drop` calls `reset_best_effort`, and `reset_internal` waits for every in-flight completion except a park before the commit cleanup runs (`core/statement.rs:1518-1529` at ae2cb7388). A test IO that held the log write of the dropped COMMIT made the drop block in `IOCompletions::wait` (a stack sample on turso main at ae2cb7388), so the rollback and the lock release come after the write lands. Another path that discards an in-flight write without the statement reset was not searched. |
-| 24 | Mode B: a checkpoint that fails with `Busy` after its publish lets Rule 2 B drop a delete, and a pinned reader then reads the deleted row. | `DESIGN-rows.md`, section "Mode B". `MODEL-GAPS.md`, gap 2 and gap 24 | Unverified | Shown on main by a Rust probe with a direct pager pin (`pager.begin_read_tx()`). A trigger through a public API is not shown. Variant `blockingPagerPin` fails `ReadsCorrect`. The probe fails in 3 of 3 runs. See [the section below](#engine-bug-lead-a-failed-b-pass-and-a-pager-pin). |
+| 24 | Mode B: a checkpoint that fails with `Busy` after its publish lets Rule 2 B drop a delete, and a pinned reader then reads the deleted row. | `DESIGN-rows.md`, section "Mode B". `MODEL-GAPS.md`, gap 2 and gap 24 | Found by Rust or code reading | Found by code reading and a Rust probe, with variant `blockingPagerPin` (`ReadsCorrect` fails). On turso main 4874c76 it goes through a public API: a schema reparse (`force_reparse_schema_without_publish`) pins a mark before it takes the gate, and with one forced thread switch the reparse puts a dropped table in the connection schema (3 of 3 runs, `harness/repro/mode-b-reparse-pin.patch`). The next statement replaces that schema, so no lasting wrong result is shown, and real threads need a narrow window. The gate-first fix (`harness/repro/mode-b-reparse-gate-fix.patch`) makes the test pass, and `blockingPagerPinGateFirst` finds no error. Not filed. See [the section below](#engine-bug-lead-a-failed-b-pass-and-a-pager-pin). |
 | 25 | GC can hide a write-write conflict, so an update commits over a newer write. | `DESIGN-rows.md`, section "Write-write conflicts and GC". `MODEL-GAPS.md`, gap 7 | Refuted at these bounds | `updates` (1 key, 2 readers, 5 timestamps, 1 pass) finds no `NoLostUpdate` violation in 8,466,039 states. Each of `GuardGcWaitsForReaders` and `GuardRule2Lwm` alone is not shown needed. With both off, `NoLostUpdate` fails (`updatesNoRule2LwmNoGcWait`), and so it does with Rule 3 and no floor (`updatesNoIdleRule3NoGcWait`): the code has the guards. Rust check: the trace replay runs `ReaderUpdate` on the engine, and the engine decides the conflict. All 5 witnesses agree after one spec change: the first replay of `reachConflictByCurrentOnly` found that the engine gives no conflict for a Preparing write below the begin of the updater (commit dependency, mod.rs:11234-11248), so the spec leaves that path out. No lost update was shown on the engine. |
 | 25a | A Preparing delete of a key below the begin of an updater gives a write-write conflict at the commit check that has no cause, so it aborts an insert that snapshot isolation allows. | `DESIGN-rows.md`, section "Write-write conflicts and GC". `MODEL-GAPS.md`, gap 7 | Found by Rust | On turso main `9cf2de2d8`, A deletes key 1 and stops in its COMMIT as `Preparing(6)` (mod.rs:3173, yield at mod.rs:3326-3327). B begins at 7, does not see the row, and takes a commit dependency on A (mod.rs:11148-11157). B inserts key 1. B's COMMIT runs the conflict check before it waits for A (mod.rs:3307-3327). For the old version the end is A's id, A is not Committed, so the check falls to the begin check and returns `WriteWriteConflict` (mod.rs:2231-2259, 2306-2314). `harness/repro/gap7-preparing-delete-25a.patch`: the test fails in 10 of 10 runs with `Err(WriteWriteConflict)`, and the control test (A commits first) passes in 10 of 10. On turso main `624ed32dbb` (2026-11-18, `mod.rs` unchanged) the test fails in 3 of 3 runs and the control passes in 3 of 3. It uses only turso's own `set_yield_injector` hook (`#[cfg(any(test, injected_yields))]`). No duplicate in tursodatabase/turso issues (searches in `harness/repro/README.md`). It cannot lose an update: B only aborts. |
 | 26 | #11501 also breaks the push of sync. With `sqlite_schema` rows `t6 \| 10` and `t7 \| -10`, the object map of the commit of `INSERT INTO t6` names `t7`. | `SYNC.md`, open question 1, and `DESIGN-schema.md`, "Sync object map" | Reproduced known issue | Variant `issue11501Sync` breaks `ObjectMapCorrect`, and variant `issue11501StableId` breaks `StableIdsDistinct` (`docs/logs/gap12/r3-sync-tlc.log`). People reported #11501 before the model existed, for the recovery panic. The push symptom is new. Expected: the object map of the commit names `t6`. Actual: `[{ mv_table_id: -10, name: "t7" }]`. The Rust test `portable_object_map_names_the_written_table_when_a_temp_id_equals_its_page` in `harness/repro/sync-object-map-11501.patch` fails 3 of 3 runs on turso main at ae2cb7388 with `left: "t7"` and `right: "t6"` (`docs/logs/gap12/r3-repro-11501.log`). The test builds the state with SQL: one passive checkpoint while `conn2` has an open `BEGIN` with `CREATE TABLE t7`. Whether a client database can reach it through a pull is not verified. Not filed. |
@@ -126,8 +126,10 @@ fn read_only_open_after_passive_checkpoint_and_clean_close() {
 
 Title: MVCC mode B: GC drops a delete after a checkpoint failed with `Busy`, and a pinned reader reads the deleted row.
 
-Shown on turso main 2827d0cc1 by a Rust probe with a direct pager pin. A trigger through a
-public API is not shown. Found by code reading and a Rust probe. The probe
+Shown on turso main 2827d0cc1 by a Rust probe with a direct pager pin, and on
+turso main 4874c76 through the public schema reparse with one forced thread
+switch (section "Through the public reparse on main 4874c76" below). Found by
+code reading and a Rust probe. The probe
 fails in 3 of 3 runs (a fourth run at the time of this work failed too). The
 variant `blockingPagerPin` shows the same shape (`ReadsCorrect` fails).
 
@@ -257,6 +259,73 @@ The trace replay of `blockingPagerPin` on the engine at the pinned rev
 0c9fe0dd9 fails at step 16 with `WrongRead`
 (`blocking_pager_pin_trace_shows_wrong_read`). That shape differs from the
 probe: the row sits in an unbackfilled WAL frame, not in the database file.
+
+### Through the public reparse on main 4874c76
+
+The B paths are the same on turso main 4874c76 (2026-11-30): the publish
+window stores `durable_txid_max` (checkpoint.rs:2111-2113, called at
+:3244-3254) before `CheckpointWal` (:3297-3327), and Rule 2 B form has no stamp
+test (mod.rs:8648-8665). Two public paths pin a mark with no gate:
+`maybe_reparse_schema` (connection.rs:1332) and
+`force_reparse_schema_without_publish` (connection.rs:1388, no feature gate).
+Their schema query then begins with the gate and adopts the mark
+(`begin_fresh_mvcc_tx`, execute.rs:4587-4636).
+
+The tests are in `harness/repro/mode-b-reparse-pin.patch`. They go in
+`tests/integration/mvcc/gap24_probe.rs`, because `turso_core` lib tests can no
+longer parse SQL. The patch adds one test-only hook,
+`turso_core::probe_hooks::set_after_reparse_pin`, that runs a closure right
+after the pin of the reparse. It stands for a thread switch at that point. Run
+them with `cargo test -p core_tester --test integration_tests gap24_ --
+--nocapture --test-threads=1`.
+
+- `gap24_reparse_window_b_checkpoint_busy_then_gc`: `CREATE TABLE x`, a row,
+  `PRAGMA wal_checkpoint(TRUNCATE)`, then `DROP TABLE x`. The reader calls
+  `force_reparse_schema_without_publish()`. In the hook, the writer runs
+  `PRAGMA wal_checkpoint(TRUNCATE)`, which returns `Err(Busy)`, and
+  `gc_incremental(1000)` drops 1 version (a commit runs this GC when
+  `should_gc()` is true). Right after the reparse, the connection schema has
+  `x`. Fails in 3 of 3 runs.
+- `gap24_reparse_window_b_checkpoint_busy_no_gc` (control, no GC): passes in
+  3 of 3 runs.
+- `gap24_direct_pin_user_row`: the probe of 2827d0cc1, ported. The reader
+  reads `[1, 'a']` after the delete. Fails in 3 of 3 runs.
+- `gap24_direct_pin_schema_row`: a direct pin, `DROP TABLE x`, the failed
+  checkpoint and GC. The pinned reader lists `x` in `sqlite_schema`, and lists
+  it no more after the pin ends. Fails in 3 of 3 runs.
+
+The harm is short. The next statement on the reader connection replaces its
+schema with the shared one (`maybe_update_schema`, connection.rs:1798-1820),
+so `prepare("SELECT a FROM x")` fails as it should. The reparse does not
+publish its schema, because the cookie did not change. Code that uses the
+connection schema right after a reparse is not checked. With real threads, a
+B pass must commit, publish and fail, and GC must run, all inside the time
+that the reparse takes to prepare its first statement. In one process
+`maybe_reparse_schema` reparses only when the shared schema version and the
+MVCC header cookie differ, and MVCC refuses a multiprocess WAL
+(database.rs:2353). No stress test was run.
+
+### The gate-first fix
+
+`harness/repro/mode-b-reparse-gate-fix.patch` makes both reparse paths take
+`try_acquire_checkpoint_read_guard_for_fresh_mvcc_begin()` before the pin and
+release it after the pager read ends. That is the order of a fresh MVCC begin.
+With the fix (and the probe hook), the two reparse tests pass in 3 of 3 runs:
+the checkpoint returns `Busy` at its lock, before its publish, and GC drops
+nothing. `cargo test -p core_tester --test integration_tests mvcc::` gives 532
+passed, 8 ignored and 2 failed; the 2 failures are the direct-pin probes, which
+do not go through a reparse. The cost: a reparse returns `Busy` while a B pass
+runs, as a fresh begin already does.
+
+The model of the fix is `blockingPagerPinGateFirst`: no MVCC reader holds a
+mark during a pass, and a pass can still fail after its publish (a raw WAL
+reader such as `wal_get_frame`, or an I/O error). It finds no error for
+`TypeOK`, `ReadsCorrect`, `RecoveryCorrect` and `BackfillBelowReaders`
+(1,495,149 states, 69 seconds). The witness `NeverDropsUnbackfilledChange`
+fails in `reachGateFirstDropsUnbackfilled` (3,500 states), so GC does drop a
+delete that only an unbackfilled WAL frame holds, and every reader still reads
+right. The replay agrees: 2,300 traces of `mbtBlockingGateFirst` replay at the pinned rev with no refusal and no failure, 1,051 with a failed pass and 17 with the witness state. For a failed pass with no spec reader pinned, the replay holds a raw pager read mark for the pass. The fix is simpler than `FixB2WaitsForPinned`,
+and it needs no count of slot 0 readers. It is not in turso.
 
 ## Exploration passes
 
