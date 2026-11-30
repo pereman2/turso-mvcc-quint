@@ -50,7 +50,10 @@ There are six specs in this folder.
   recovery. With `SyncObjectMap` it also has the object map of each row
   commit and the stable table id. The main configuration has 2 tables, pages 2 and 3, 1 reader, 4
   timestamps and 2 checkpoints. It has no index and no ALTER. TLC explores
-  21,177,855 states (`docs/logs/gap12/r3-main-catalog.log`).
+  21,177,855 states (`docs/logs/gap12/r3-main-catalog.log`). With
+  `RowUpdates` a row can be updated once, and GC runs Rules 2 and 3 on the
+  row chain, in steps and in the checkpoint pass (gap 21,
+  `DESIGN-schema.md`).
 - Sequences (`MvccPassiveSequence.qnt`): sequence rows, `nextval`,
   compaction and publish. The main configuration has values 1 to 3, 2
   connections, a clock bound of 8 and 2 passes. The sequence is ascending,

@@ -349,8 +349,29 @@ instead of `CookieNotBehind`.
 |---|---|
 | `reachBeginMidPublish`, the `reach*Mid*` witnesses, `reachSchemaUpdatedGenCurrent`, `ownerCatalog` | Refused: the driver has no mode T publish steps (`harness/repro/mode-t-mid-publish-readers.patch` checks these paths on the engine instead) and no checkpoint on a reader's connection |
 | `reachGcWithPinned` | Refused at the `GcApply` step: `rootpage_gc_protected` holds in the engine |
+| `reachGcWithPinnedRootGuard` (gap 21, the guard on in the spec) | Refused at the `GcApply` step. The refusal now prints the floors: the engine `backfill_floor` is frame 0, the spec one is 1. A DDL was open during the backfill, and its WAL read lock stopped the engine backfill. Without `CatalogReads` the spec gives a DDL no WAL mark. So the guard holds in the engine because the floors differ, not because the guard decides |
+| `reachCkGcEnded` (gap 21, `mbtUpdates`) | Conforms. The row GC at the end of the pass drops the ended version of an updated row in the engine too. `update_gc_traces_conform` replays it |
 | `reachGcAfterBegin` | Not replayed to the `GcApply` step. The traces that `quint run` found stop first at the existing `GcDropped` hole at `CheckpointFinish` or at the refusal of a frame between a pin and a begin. So this run does not show that the engine rechecks the lwm |
 | 200 random `gcSample` and `gcSampleCatalog` traces | Most conform. The rest fail with `CookieBehind` (#11499) or `RecoveryRows` (#11502), or `GcDropped` at `CheckpointFinish`, or are refused. Random traces of the old spec `main` fail the same ways |
+
+## Row updates (gap 21)
+
+The schema driver runs `UpdateRow` as `UPDATE t SET v = u WHERE k = 1`.
+In a trace with an update (`ins.u != 0`), it also:
+
+- runs each `ReaderRead` as `SELECT v FROM t WHERE k = 1` in the reader's
+  transaction and compares the result with the spec oracle (`WrongRead`),
+  when the table exists at the reader's begin;
+- compares the version count of each row chain with the spec chain after
+  every step (`GcKept`, `Chain`). This covers the row GC at the end of a
+  pass. It refuses the trace in the cases where `check_catalog_chains` does.
+
+A GC step compares the version count after `gc_chain_now` with the spec
+chain in every trace. Before gap 21 a GC step always emptied the chain, and
+older traces still do. The module `mbtUpdates` of the schema configs gives
+the traces. `quint run` with the default Rust backend downloads its
+evaluator from GitHub. Where that download is blocked, add `--backend
+typescript`.
 
 ## WAL restart (gaps 1, 4, 9)
 

@@ -298,7 +298,7 @@ mean that the case is safe to delete. The variant files are modules in
 | S11. The publish patches the `sqlite_schema` payload and keeps its end. | `publish_checkpointed_schema_roots` | Needed (#7956). `RecoveryCorrect` fails: a `DROP` commits after the snapshot. The publish puts back the collected row without the end. The next pass does not destroy the table, and a crash brings it back. | `noPatchKeepsEnd` |
 | S12. The publish adds the root of a created object that is already dropped to `dropped_root_pages`. | `ended_created_roots` | Needed (#7956). `PagesAccounted` fails. | `noEndedCreated` |
 | S13. The publish clears only the roots that this pass freed. | `freed_root_pages` | Needed (#7957). `PagesAccounted` fails: a `DROP` that commits after the snapshot adds its root, and the publish clears it while the page is still allocated. | `noFreedOnly` |
-| S14. GC keeps the rows of a new B-tree until every reader mark reaches its creation frame. | `rootpage_gc_protected`, removed from the spec | Not shown needed. The stamp gives each written version the same `materialized_at` as the binding, and GC already checks it against the same floor (`StampsAtOrAfterBinding`). PR #11794 deletes the guard and asserts this invariant on each chain in GC. | `reachRootGuardFires` |
+| S14. GC keeps the rows of a new B-tree until every reader mark reaches its creation frame. | `rootpage_gc_protected`, `GuardRootGcProtected` (off in main) | Not shown needed. The stamp gives each written version the same `materialized_at` as the binding, and GC already checks it against the same floor (`StampsAtOrAfterBinding`). PR #11794 deletes the guard and asserts this invariant on each chain in GC. Gap 21: with row updates and GC in steps, the guard on gives the same states as the guard off (`gcSampleUpdatesRootGuard`). | `reachRootGuardFires` |
 | S15. A binding with `materialized_at = STAGED` is never readable. | `is_btree_readable_at` | Not modeled. `Alloc` and `publish_rootpage_visible` run in one clock-locked window, and the model applies them in one step. The check matters only for a reader without a WAL mark, whose mark is `STAGED` (`read_tx_mark`). The model has no such reader. | none |
 | S16. If the B-tree becomes readable, a cursor with a negative root takes the page from the binding. | `is_btree_allocated` (cursor.rs:833, commit 367362427) | Needed (#8537). `OpenCorrect` fails: a cursor opened before the publish seeks the negative root. | `issue8537` |
 | S17. The `TruncateWal` assert looks only at this pass's staged roots, not at the whole schema. | `CheckpointState::TruncateWal` (line 3481) | Needed. With the code's DDL commit, the shared schema can keep a negative root after the publish gave it a page. A scan of the whole schema then fires. | `reachOwnedNegative` |
@@ -687,17 +687,93 @@ statement is not modeled. A Rust reproduction is not verified.
 
 ### GC in steps
 
-`GcSamplesFirst` splits a `gc_incremental` call (mod.rs:8244-8404) into
-`GcSample`, any number of `GcApply` and `GcApplyCatalog`, `GcIndexPhase` and
-`GcEnd` (`MvccPassiveSchema.qnt:1405-1448`). `GcSample` takes the lwm and the
-floor before any chain lock. `gc_chain_now` computes a sampled `MAX` again
-(mod.rs:8162-8166). `GuardGcRechecksIdleLwm` models this: with it off, a
-sampled idle lwm stays. The chain budget needs no state, because a call that
-visits fewer chains is the same as a budget that stops early.
+`GcSamplesFirst` splits a `gc_incremental` call (mod.rs:8279-8404 at turso
+main `4874c76`) into `GcSample`, any number of `GcApply` and
+`GcApplyCatalog`, `GcIndexPhase` and `GcEnd`. `GcSample` takes the lwm and
+the floor before any chain lock. `gc_chain_now` computes a sampled `MAX`
+again (mod.rs:8239-8258). `GuardGcRechecksIdleLwm` models this: with it off,
+a sampled idle lwm stays. The chain budget needs no state, because a call
+that visits fewer chains is the same as a budget that stops early.
 
-A table row is inserted once and never changes in this spec, so Rules 1 and
-2 find nothing in a row chain, and `GcApply` applies Rule 3. Rule 2 applies
-to the `sqlite_schema` chain of a dropped table (`GcApplyCatalog`).
+### Row updates and the row GC rules (gap 21)
+
+The first version of this spec had a row that is inserted once and never
+changes, so Rules 1 and 2 of `gc_version_chain` found nothing in a row
+chain. The feature constant `RowUpdates` adds `UpdateRow`: an `UPDATE`
+ends the current version of a row and adds a new one, once per row. Off,
+the spec is as before, and the old configurations keep their state spaces.
+
+- `Gc` and `GcApply` run Rules 2 and 3 on a row chain (`GcRowChain`,
+  mod.rs:8626-8689). Rule 2 drops a version that ended at `e <= lwm` once
+  its `materialized_at` is set and at or below the floor. Rule 3 then drops
+  the one version left when it is current, stamped for every reader, and
+  no transaction is open.
+- Rule 1 drops a version with no begin and no end. A rollback removes the
+  versions of its transaction and clears the end it set
+  (`rollback_version_chain`, mod.rs:7283), so such a version is a B-tree row
+  that the store loaded and a rolled-back delete ended. The spec loads no
+  B-tree row into the store, so Rule 1 never applies.
+- The stamp follows the terminal event of a version: its end, else its
+  begin (`stamp_chain_materialized`, mod.rs:8695).
+- A reader skips the B-tree row when a version ended before its begin, as
+  `BtreeRowValid` in the row spec.
+- With `RowUpdates`, `CheckpointFinish` runs the row GC of the pass.
+  `TruncateWal` samples the lwm (checkpoint.rs:3413), `GcTableRows` stamps
+  and collects the chains of the write set without `rootpage_gc_protected`
+  (checkpoint.rs:2175-2245), and `Finalize` collects every chain with it
+  (checkpoint.rs:3470, mod.rs:8524). No yield point lies between
+  `TruncateWal` and `Finalize`, and `GcTableRows` yields only after 1024
+  rows, so this GC belongs to the one step.
+- `GuardRootGcProtected` adds `rootpage_gc_protected` (mod.rs:10562) to
+  `Gc`, `GcApply` and the `Finalize` sweep. Turso main still has the guard.
+  The main configuration keeps it off, as S14 says.
+- `GuardRowGcLwm` and `GuardRowGcFloor` turn off the two terms of Rule 2.
+
+The gap 21 configurations have one table, 1 reader, 5 timestamps and 2
+passes. TLC runs with 4 workers.
+
+| Configuration | Expect | Result |
+|---|---|---|
+| `rowUpdates` | No error | No error, 673,853 distinct states, 43 s |
+| `gcSampleUpdates` | No error | No error, 8,374,750 distinct states, 442 s |
+| `gcSampleUpdatesRootGuard` | No error | No error, 8,374,750 distinct states, 468 s |
+| `gcSampleUpdatesNoRecheck` | No error | No error, 8,393,094 distinct states, 452 s |
+| `gcSampleUpdatesNoRowLwm` | No error | No error, 8,433,114 distinct states, 400 s |
+| `gcSampleUpdatesNoRowFloor` | `ReadsCorrect` fails | Fails, 30,663 distinct states |
+| `reachRowGcRule2` | `NeverRowGcEnded` fails | Fails, 349,228 distinct states |
+| `reachCkGcEnded` | `NeverCkGcEnded` fails | Fails, 16,229 distinct states |
+| `reachRowGcPastLwm` | `NeverRowGcPastLwm` fails | Fails, 176,117 distinct states |
+| `reachGcWithPinnedRootGuard` | `NeverGcWithPinned` fails | Fails, 684,733 distinct states |
+
+What these show, within these bounds:
+
+- Rule 2 needs its floor term: `gcSampleUpdatesNoRowFloor` drops the old
+  version before the reader's mark reaches the frame with the update, and
+  the reader reads the new value.
+- `rootpage_gc_protected` never changes a decision, with updates and GC in
+  steps too: `gcSampleUpdatesRootGuard` has the same 8,374,750 states as
+  `gcSampleUpdates`, and `GcNeverRunsUnderNewerBinding` (now over Rules 2
+  and 3) holds in both. The engine itself runs the checkpoint row GC
+  (`GcTableRows`) without the guard.
+- The `e <= lwm` term of Rule 2 is not shown needed at these bounds.
+  `reachRowGcPastLwm` shows that, with the term off, GC drops a version that
+  ended after the begin of an open reader. The reader still reads right: its
+  WAL mark is frozen at its begin, so the B-tree at its mark has the old
+  value, and the floor term keeps the version until that mark reaches the
+  stamp. A frame in this spec is a full image. The row spec has per-key
+  frames and a dual cursor, and the term matters there. This does not show
+  that the term is safe to remove.
+- The recheck of a sampled `MAX` is not shown needed here, now with updates
+  too. A sample of `MAX` comes with a floor from before the sample. A
+  version that a later reader needs is stamped by a later pass, at a frame
+  above that floor, so the sampled call keeps it. The row spec fails without
+  the recheck (`rustFixOwner`). This does not show that the recheck is
+  unneeded.
+
+With two checkpoint passes and two tables, `gcSample` ran over 40 minutes on
+4 workers and was stopped. So the configurations of the next table use one
+pass, and the gap 21 configurations use one table. The main configuration
+keeps `GcSamplesFirst = false` and `RowUpdates = false`.
 
 | Configuration | Expect | Result |
 |---|---|---|
@@ -708,14 +784,18 @@ to the `sqlite_schema` chain of a dropped table (`GcApplyCatalog`).
 | `reachGcWithPinned` | `NeverGcWithPinned` fails | Fails, 757,073 distinct states |
 | `reachGcAfterBegin` | `NeverGcAfterBegin` fails | Fails, 1,303,879 distinct states |
 
-With two checkpoint passes, `gcSample` ran over 40 minutes on 4 workers and
-was stopped, so these configurations use one pass. The main configuration
-keeps `GcSamplesFirst = false` for the same reason. `gcSampleNoRecheck`
-passes: a reader that begins after the sample has a mark at or above the
-sampled floor and a begin above the one insert of the row, so the B-tree gives
-it the row. The row spec fails there because its rows have updates and a dual
-cursor that looks twice. This does not show that the recheck is unneeded. The
-row has one insert only.
+These six ran before gap 21 and were not run again. Their row has no update
+and no row GC at the end of a pass, so the new rules do not change them.
+
+Replay (`docs/HARNESS.md`): the schema driver runs `UpdateRow`, checks
+each reader's `SELECT` against the oracle in traces with an update, and
+compares the version count of each row chain with the spec after every
+step of such a trace. The `reachCkGcEnded` trace conforms. A
+`reachGcWithPinnedRootGuard` trace is refused at its `GcApply`: the engine
+`backfill_floor` is frame 0 and the spec one is 1. A DDL was open during the
+backfill, and its connection's WAL read lock stopped the engine backfill.
+Without `CatalogReads` the spec gives a DDL no WAL mark. So the guard holds
+in the engine only because the floors differ.
 
 ## Sync object map
 
@@ -900,8 +980,11 @@ and the publish.
 - An index created on a table that has rows. `CREATE INDEX` then fills the
   index.
 - `DROP TABLE` that drops its indexes in the same commit.
-- Row updates and deletes. `MvccPassiveCheckpoint.qnt` covers the row
-  protocol.
+- Row deletes, more than one update per row, and an update of a row that
+  GC dropped from the store (gap 21 adds one update per row).
+  `MvccPassiveCheckpoint.qnt` covers the row protocol.
+- The WAL read lock of a DDL transaction without `CatalogReads`. The spec
+  backfill then passes a frame that the engine backfill stops at.
 - More than one `ALTER` per table, `ALTER` of an index row (rename), and
   the new column in the row data.
 - Catalog reads together with `ALTER`. The catalog configurations keep
