@@ -735,10 +735,12 @@ passes. TLC runs with 4 workers.
 | Configuration | Expect | Result |
 |---|---|---|
 | `rowUpdates` | No error | No error, 673,853 distinct states, 43 s |
+| `rowUpdatesLarge` (2 readers, 6 timestamps) | No error | No error, 29,323,233 distinct states, 1,353 s |
 | `gcSampleUpdates` | No error | No error, 8,374,750 distinct states, 442 s |
 | `gcSampleUpdatesRootGuard` | No error | No error, 8,374,750 distinct states, 468 s |
 | `gcSampleUpdatesNoRecheck` | No error | No error, 8,393,094 distinct states, 452 s |
 | `gcSampleUpdatesNoRowLwm` | No error | No error, 8,433,114 distinct states, 400 s |
+| `rowUpdatesNoRowLwmLarge` (2 readers, 6 timestamps, one-step GC) | No error | No error, 29,721,985 distinct states, 1,352 s |
 | `gcSampleUpdatesNoRowFloor` | `ReadsCorrect` fails | Fails, 30,663 distinct states |
 | `reachRowGcRule2` | `NeverRowGcEnded` fails | Fails, 349,228 distinct states |
 | `reachCkGcEnded` | `NeverCkGcEnded` fails | Fails, 16,229 distinct states |
