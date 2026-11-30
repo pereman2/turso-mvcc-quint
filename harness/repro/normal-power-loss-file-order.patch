@@ -1,0 +1,213 @@
+diff --git a/tests/integration/mvcc/mod.rs b/tests/integration/mvcc/mod.rs
+index 9461ec4..5715904 100644
+--- a/tests/integration/mvcc/mod.rs
++++ b/tests/integration/mvcc/mod.rs
+@@ -2169,3 +2169,4 @@ fn test_mvcc_open_tolerates_null_sqlite_sequence_name() -> anyhow::Result<()> {
+     assert_eq!(rows, vec![(6,)]);
+     Ok(())
+ }
++mod probe_prefix;
+diff --git a/tests/integration/mvcc/probe_prefix.rs b/tests/integration/mvcc/probe_prefix.rs
+new file mode 100644
+index 0000000..590e4b8
+--- /dev/null
++++ b/tests/integration/mvcc/probe_prefix.rs
+@@ -0,0 +1,165 @@
++use crate::common::ExecRows;
++use crate::unreliable_io::UnreliableIo;
++use std::collections::HashMap;
++use std::sync::Arc;
++use turso_core::{ConnectOpts, Database, DatabaseOpts, OpenFlags, PlatformIO, SessionRole};
++use turso_sqlite::SqliteDialect;
++
++fn recover(db_path: &str, files: &HashMap<String, Vec<u8>>) -> Vec<(i64,)> {
++    let dir = tempfile::TempDir::new().unwrap();
++    let recovered_path = dir.path().join("recovered.db");
++    for (path, bytes) in files {
++        let suffix = &path[db_path.len()..];
++        std::fs::write(format!("{}{suffix}", recovered_path.to_str().unwrap()), bytes).unwrap();
++        eprintln!("image {path}: {} bytes", bytes.len());
++    }
++    let db = Database::open_file_with_flags(
++        Arc::new(PlatformIO::new().unwrap()),
++        recovered_path.to_str().unwrap(),
++        OpenFlags::default(),
++        DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
++        None,
++        Arc::new(SqliteDialect),
++    )
++    .unwrap();
++    let conn = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++    conn.exec_rows("SELECT x FROM t ORDER BY x")
++}
++
++/// Model trace (recovery spec, normalWithReaderTwoKeys, NormalPrefix): under
++/// synchronous=NORMAL, commit 1 is in the logical log only. A passive checkpoint
++/// writes it to the WAL, a pinned reader makes the backfill copy no frame, so nothing
++/// fsyncs the WAL, and the checkpoint truncates the log. Commit 2 restarts the log.
++/// A power loss that writes back the log but not the WAL recovers commit 2 without
++/// commit 1. A NORMAL power loss may lose recent commits, but what survives should be
++/// a prefix of the commit order.
++/// Returns the rows recovered from the image that writes back the log and not the WAL.
++fn rows_with_log_written_back(sync_mode: &str, pin_reader: bool) -> Vec<(i64,)> {
++    let db_path = format!("probe-prefix-{sync_mode}-{pin_reader}.db");
++    let db_path = db_path.as_str();
++    let io = Arc::new(UnreliableIo::new());
++    let db = Database::open_file_with_flags(
++        io.clone(),
++        db_path,
++        OpenFlags::default(),
++        DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
++        None,
++        Arc::new(SqliteDialect),
++    )
++    .unwrap();
++    let connect = || db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++    let writer = connect();
++    writer.pragma_update("journal_mode", "'mvcc'").unwrap();
++    writer.disable_mvcc_auto_checkpoint().unwrap();
++    writer.execute("CREATE TABLE t(x)").unwrap();
++    writer.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
++    io.mark_all_durable();
++
++    writer.execute(format!("PRAGMA synchronous={sync_mode}")).unwrap();
++    let reader = connect();
++    if pin_reader {
++        reader.execute("BEGIN").unwrap();
++        let _: Vec<(i64,)> = reader.exec_rows("SELECT x FROM t");
++    }
++
++    writer.execute("INSERT INTO t VALUES (1)").unwrap();
++    let ckpt: Vec<(i64, i64, i64)> = writer.exec_rows("PRAGMA wal_checkpoint(PASSIVE)");
++    eprintln!("wal_checkpoint(PASSIVE) -> {ckpt:?}");
++    writer.execute("INSERT INTO t VALUES (2)").unwrap();
++    let live: Vec<(i64,)> = writer.exec_rows("SELECT x FROM t ORDER BY x");
++    assert_eq!(live, vec![(1,), (2,)]);
++    eprintln!(
++        "unsynced: wal={} log={}",
++        io.has_unsynced_writes(&format!("{db_path}-wal")),
++        io.has_unsynced_writes(&format!("{db_path}-log")),
++    );
++
++    // Controls: the strict image and the image that keeps everything.
++    let strict = recover(db_path, &io.durable_files());
++    eprintln!("strict power loss -> {strict:?}");
++    let all = recover(db_path, &io.files_keeping_unsynced(&["", "-wal", "-log"]));
++    eprintln!("all written back -> {all:?}");
++    assert_eq!(all, vec![(1,), (2,)]);
++
++    // The log was written back, the WAL and DB file were not.
++    let rows = recover(db_path, &io.files_keeping_unsynced(&["-log"]));
++    eprintln!("{sync_mode} pin={pin_reader}: log written back, WAL not -> {rows:?}");
++    rows
++}
++
++fn assert_prefix(rows: Vec<(i64,)>) {
++    let prefixes = [vec![], vec![(1,)], vec![(1,), (2,)]];
++    assert!(
++        prefixes.contains(&rows),
++        "recovered {rows:?}, which is not a prefix of the commit order [1, 2]"
++    );
++}
++
++#[test]
++fn normal_power_loss_after_zero_frame_passive_checkpoint_keeps_a_prefix() {
++    assert_prefix(rows_with_log_written_back("NORMAL", true));
++}
++
++/// Controls: FULL with the pinned reader, and NORMAL with no pinned reader.
++#[test]
++fn prefix_controls() {
++    assert_eq!(rows_with_log_written_back("FULL", true), vec![(1,), (2,)]);
++    assert_prefix(rows_with_log_written_back("NORMAL", false));
++}
++
++/// Row 29 with another legal power-loss image. A synchronous=FULL commit makes row 42
++/// durable in the logical log. A NORMAL passive checkpoint with a pinned reader copies no
++/// frame, so its WAL frame stays unsynced, and it truncates the log. The power loss keeps
++/// the log truncate and drops the WAL frame.
++fn fsynced_row_after_log_truncate_writeback(checkpoint_sync: &str) -> Vec<(i64,)> {
++    let db_path = format!("probe-truncate-writeback-{checkpoint_sync}.db");
++    let db_path = db_path.as_str();
++    let io = Arc::new(UnreliableIo::new());
++    let db = Database::open_file_with_flags(
++        io.clone(),
++        db_path,
++        OpenFlags::default(),
++        DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(true),
++        None,
++        Arc::new(SqliteDialect),
++    )
++    .unwrap();
++    let connect = || db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++    let writer = connect();
++    writer.pragma_update("journal_mode", "'mvcc'").unwrap();
++    writer.disable_mvcc_auto_checkpoint().unwrap();
++    writer.execute("CREATE TABLE t(x)").unwrap();
++    writer.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
++    io.mark_all_durable();
++
++    writer.execute(format!("PRAGMA synchronous={checkpoint_sync}")).unwrap();
++    let reader = connect();
++    reader.execute("BEGIN").unwrap();
++    let _: Vec<(i64,)> = reader.exec_rows("SELECT x FROM t");
++    let durable_writer = connect();
++    durable_writer.execute("PRAGMA synchronous=FULL").unwrap();
++    durable_writer.execute("INSERT INTO t VALUES (42)").unwrap();
++    assert!(!io.has_unsynced_writes(&format!("{db_path}-log")));
++    let ckpt: Vec<(i64, i64, i64)> = writer.exec_rows("PRAGMA wal_checkpoint(PASSIVE)");
++    eprintln!("{checkpoint_sync}: wal_checkpoint(PASSIVE) -> {ckpt:?}");
++    eprintln!(
++        "unsynced: wal={} log={}",
++        io.has_unsynced_writes(&format!("{db_path}-wal")),
++        io.has_unsynced_writes(&format!("{db_path}-log")),
++    );
++    let strict = recover(db_path, &io.durable_files());
++    eprintln!("{checkpoint_sync}: strict power loss -> {strict:?}");
++    let rows = recover(db_path, &io.files_keeping_unsynced(&["-log"]));
++    eprintln!("{checkpoint_sync}: log truncate written back, WAL not -> {rows:?}");
++    rows
++}
++
++#[test]
++fn fsynced_row_survives_normal_checkpoint_with_log_truncate_written_back() {
++    assert_eq!(fsynced_row_after_log_truncate_writeback("NORMAL"), vec![(42,)]);
++}
++
++#[test]
++fn fsynced_row_truncate_writeback_full_control() {
++    assert_eq!(fsynced_row_after_log_truncate_writeback("FULL"), vec![(42,)]);
++}
+diff --git a/tests/integration/unreliable_io.rs b/tests/integration/unreliable_io.rs
+index 6b1fda4..1a36bb6 100644
+--- a/tests/integration/unreliable_io.rs
++++ b/tests/integration/unreliable_io.rs
+@@ -217,6 +217,28 @@ impl UnreliableIo {
+             .collect()
+     }
+ 
++    /// Power loss where the OS wrote back every unsynced write of the files whose
++    /// path ends with one of `kept_suffixes`, and none of the other files. Files
++    /// have no write-back order between them, so this is a legal image.
++    pub fn files_keeping_unsynced(&self, kept_suffixes: &[&str]) -> HashMap<String, Vec<u8>> {
++        self.state
++            .files
++            .lock()
++            .unwrap()
++            .iter()
++            .map(|(path, shadow)| {
++                let shadow = shadow.lock().unwrap();
++                let mut image = shadow.durable.clone();
++                if kept_suffixes.iter().any(|s| path.ends_with(s)) {
++                    for op in &shadow.unsynced {
++                        op.apply(&mut image);
++                    }
++                }
++                (path.clone(), image)
++            })
++            .collect()
++    }
++
+     /// True when `path` has writes not yet covered by a successful fsync.
+     pub fn has_unsynced_writes(&self, path: &str) -> bool {
+         self.state

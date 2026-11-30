@@ -414,3 +414,33 @@ cargo test -p core_tester --test integration_tests probe_ro -- --nocapture --tes
 ```
 
 Both tests passed in 3 of 3 runs.
+
+## normal-power-loss-file-order.patch
+
+The patch applies to turso main at `4874c76f5`. It adds
+`tests/integration/mvcc/probe_prefix.rs` and a test-only helper,
+`UnreliableIo::files_keeping_unsynced`, to `tests/integration/unreliable_io.rs`.
+The helper builds the power-loss image in which the OS wrote back every
+unsynced write of the chosen files and none of the others. It changes no
+engine code. See `FINDINGS.md` rows 31 and 32.
+
+| Test | Expected | Result on 4874c76f5 |
+|---|---|---|
+| `normal_power_loss_after_zero_frame_passive_checkpoint_keeps_a_prefix` | NORMAL, a reader pinned at the backfilled WAL end, commit 1, a passive checkpoint, commit 2. The image keeps the log writes and drops the WAL writes. Recovery gives a prefix of `[1, 2]` | Fails: recovery gives `[2]`. The checkpoint returns `(0, 6, 3)` |
+| `prefix_controls` | The same image under FULL gives `[1, 2]`. Under NORMAL with no pinned reader it gives a prefix | Pass: both give `[1, 2]` |
+| `fsynced_row_survives_normal_checkpoint_with_log_truncate_written_back` | Row 32. A FULL commit of 42, then a NORMAL passive checkpoint with a pinned reader. The image keeps the log truncate and drops the WAL writes. Recovery gives `[42]` | Fails: recovery gives `[]`. The strict image gives `[42]` |
+| `fsynced_row_truncate_writeback_full_control` | The same with the checkpoint under FULL | Pass: `[42]` |
+
+The test also checks two other images of the NORMAL run: the strict image
+(only fsynced bytes) recovers `[]`, and the image that keeps every write
+recovers `[1, 2]`.
+
+```bash
+git -C <turso> checkout 4874c76f5
+git -C <turso> apply <this repo>/harness/repro/normal-power-loss-file-order.patch
+cd <turso>
+cargo test -p core_tester --test integration_tests probe_prefix -- --nocapture --test-threads 1
+```
+
+The two tests that expect a correct recovery failed in 3 of 3 runs. The
+controls passed in 3 of 3 runs.

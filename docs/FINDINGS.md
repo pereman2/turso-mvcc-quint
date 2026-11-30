@@ -11,7 +11,7 @@ This file lists each claim that the docs in this folder make about a bug or a si
 
 A claim that has no Rust test stays a lead. Every result is evidence within the bounds of the model, not proof.
 
-Counts: 8 held up, 9 found by Rust or code reading, 2 refuted, 4 unverified, 11 reproduced known issues (in 5 rows), and 1 simplification evidence.
+Counts: 10 held up, 9 found by Rust or code reading, 2 refuted, 4 unverified, 11 reproduced known issues (in 5 rows), and 1 simplification evidence.
 
 The state counts below come from the docs in this folder. `make bug-traces ONLY=<variant>` writes the trace of a variant to `traces/bugs/<Spec>-<variant>.itf.json`. The trace files are not in git.
 
@@ -48,6 +48,8 @@ The state counts below come from the docs in this folder. `make bug-traces ONLY=
 | 28 | The TxID rewrite after `CommitEnd` resets the stamps that a passive checkpoint wrote in the window, after the pass pruned their dirty keys. It happens when a commit with a higher timestamp finishes first: commits out of timestamp order, or a group commit follower. GC never drops those versions, so they stay in memory until the key is written again. Reads and recovery stay correct. | `DESIGN-commit-rewrite.md`. `MODEL-GAPS.md`, gap 22 | Held up | Variants `rewriteGroupCommit` and `rewriteSerialized` fail `NoStrandedVersions`. The fixed variants (the rewrite keeps the stamp) find no error. Rust tests in `harness/repro/commitend-rewrite-leak.patch` on turso main 9cf2de2d8, and again on 624ed32dbb with the patch applied unchanged: `out_of_order_commit_rewrite_window_keeps_checkpoint_stamps` (SQL commits on two connections, no group commit) and `group_commit_rewrite_window_keeps_checkpoint_stamps` each leave 76 of 1100 row versions in 3 of 3 runs. The in-order control `serialized_commit_rewrite_window_keeps_checkpoint_stamps` leaves 0. Command: `cargo test -p turso_core --lib rewrite_window_keeps_checkpoint_stamps -- --nocapture --test-threads=1`. No open or closed turso issue covers it. |
 | 29 | On turso main `740300d9d`, a passive checkpoint under `synchronous=NORMAL` with a pinned reader loses a row that a FULL commit made durable, after a power loss (second Rust test). It also loses the NORMAL commits. Losing a recent NORMAL commit alone matches SQLite NORMAL, but Turso's own comment says NORMAL still fsyncs on checkpoint (`mod.rs:3540`), and the checkpoint returned OK. The backfill copies no frame, so nothing fsyncs the WAL. The checkpoint still truncates and fsyncs the logical log. | `DESIGN-recovery.md`. `MODEL-GAPS.md`, gap 19 | Held up | Config `normalBackfillSkip` fails `NormalPrefix` in 9,314 states. `normalBackfillSkipFixed` (the checkpoint commit fsyncs the WAL) passes in 1,971,692 states. Rust tests in `harness/repro/passive-checkpoint-normal-power-loss.patch` on turso main `740300d9d`, with `UnreliableIo`: `passive_checkpoint_under_normal_with_pinned_reader_keeps_committed_row_after_power_loss` and `passive_checkpoint_under_normal_with_pinned_reader_keeps_fsynced_row_after_power_loss` fail in 3 of 3 runs with `left: []` and `right: [(42,)]` (checkpoint.rs:619). `wal_checkpoint(PASSIVE)` returns (0, 6, 3). At the crash the WAL holds unsynced data and the durable log has 0 bytes. The control test (FULL with a pinned reader, NORMAL with no reader) passes. A probe that fsyncs the WAL in the Busy arm before `TruncateLogicalLog` when `sync_mode != Off` makes all tests pass. Cause: pager.rs:4776, wal.rs:5093, checkpoint.rs:3306-3322 and 3279. On turso main `3fcfb6fc9` (2026-11-18) the patch applies as is. The NORMAL-commit test still fails in 3 of 3 runs with the same assertion (checkpoint.rs:620), and the control passes. The FULL-commit test now passes in 3 of 3 runs. Turso commit `d52ed55ca` removed the log fsync after the checkpoint truncate, so the power loss in `UnreliableIo` also drops the truncate, and the durable log keeps the frame of the FULL commit (99 bytes). On turso main `67717af530e693bcbb239cf7a2d9305eceb46d7d` (2026-11-18), the unchanged FULL-commit test passes in 3 of 3 runs on macOS. Each run reports `[(0, 6, 3)]` from `wal_checkpoint(PASSIVE)`, unsynced WAL and log writes, and a 99-byte durable log. The strong form now needs the OS to write the unsynced truncate to disk before the unsynced WAL frames. Nothing in the code orders the two, but no test shows it. The weak form matches the commit comment on `3fcfb6fc9` (mod.rs:3538-3540): a NORMAL commit becomes durable when a checkpoint writes it to the database file and fsyncs that file, and this pass writes no frame to the database file. Command: `cargo test -p core_tester --test integration_tests passive_checkpoint_ -- --nocapture --test-threads=1`. No issue filed. No duplicate in tursodatabase/turso issues (searches in `harness/repro/README.md`). |
 | 30 | If the fsync of the logical log fails on the non-group commit path (FULL), the statement returns the error, but the transaction is still published as Committed. A new reader sees the row, a power loss can lose it, and running the same INSERT again fails with a UNIQUE error. | `docs/DESIGN-group-commit.md`, "The direct path and readers" | Found by Rust or code reading | On turso main `624ed32db`, `storage.sync(..)?` (mod.rs:3546) returns the error out of the commit. `cleanup_dropped_commit` (mod.rs:7312-7360) marks the tx Committed because `log_appended` is set, then notifies and publishes. `harness/repro/mvcc-log-fsync-error-commits.patch`, test `failed_log_fsync_must_not_leave_visible_but_lost_row`: one fsync of the `-log` file fails, then an autocommit `INSERT INTO t VALUES (1, 1)`. It fails in 3 of 3 runs with `INSERT error: InternalError("injected log fsync error"); new reader sees [1]; a power loss recovers []; retry of the INSERT: Constraint("UNIQUE constraint failed: t.pk")`. The second test, `dropped_plain_commit_must_not_leave_visible_but_lost_row` (a plain COMMIT dropped at `LogRecordMarkedWritten`), also fails 3 of 3 with `[1]` and `[]`. The WAL pager path panics on an fsync error when `data_sync_retry` is off (pager.rs:4788-4796). This is the same root cause as row 21. Test 2 needs the test-only yield (row 23: a real client drop does not reach that point). Not searched for duplicates yet. Both tests failed in 3 of 3 runs on turso main `3fcfb6fc98`. On `67717af530e693bcbb239cf7a2d9305eceb46d7d` (2026-11-18), a clean checkout took the same patch. One run gave 0 passed and 2 failed, with the same assertions. Command: `cargo test -j6 -p turso_core --lib log_fsync_error_tests -- --nocapture --test-threads=1`. |
+| 31 | On turso main `4874c76f5`, under `synchronous=NORMAL`, a power loss after a passive checkpoint that copied no frame can recover a later commit without an earlier one. The recovered rows are not a prefix of the commit order. | `DESIGN-recovery.md`, "Two keys". `MODEL-GAPS.md`, gap 19 | Held up | Config `normalWithReaderTwoKeys` fails `NormalPrefix` (10,513 states). With one key the later write hides the hole, so every one-key profile passed. `FixCkCommitSyncsWal` passes (448,171 states). The Rust test in `harness/repro/normal-power-loss-file-order.patch` recovers `[2]` after commits 1 and 2, in 3 of 3 runs. The FULL and no-reader controls keep `[1, 2]`. See [the section below](#engine-bug-normal-power-loss-recovers-a-later-commit-without-an-earlier-one). |
+| 32 | Row 29 still loses a row that a FULL commit made durable on turso main `4874c76f5`, when the power loss keeps the log truncate of a zero-frame passive checkpoint under NORMAL and drops its unsynced WAL frame. | `DESIGN-recovery.md`, "Repeated NORMAL power loss with a skipped backfill". `MODEL-GAPS.md`, gap 19 | Held up | Config `normalTwoCrashesSkip` fails `NormalPrefix` (4,055 states): a reopen makes commit 1 durable, and the kept truncate loses it. `FixCkCommitSyncsWal` passes (498,905 states). The Rust test in `harness/repro/normal-power-loss-file-order.patch` commits 42 under FULL and checkpoints under NORMAL with a pinned reader. The image that keeps the log writes and drops the WAL writes recovers `[]` in 3 of 3 runs. The strict image recovers `[42]`, which is why the row 29 test passes since `d52ed55ca`. The FULL control keeps `[42]`. See [the row 31 section](#engine-bug-normal-power-loss-recovers-a-later-commit-without-an-earlier-one). |
 
 ## Engine bug: read-only open after a passive checkpoint
 
@@ -121,6 +123,59 @@ fn read_only_open_after_passive_checkpoint_and_clean_close() {
     assert_eq!(rows[0][0].as_int().unwrap(), 7);
 }
 ```
+
+## Engine bug: NORMAL power loss recovers a later commit without an earlier one
+
+Title: MVCC NORMAL: after a passive checkpoint that copies no frame, a power loss can keep commit 2 and lose commit 1.
+
+Found by the recovery spec with two keys, then shown by a Rust test on turso
+main `4874c76f5`.
+
+Why it happens:
+
+1. Under `synchronous=NORMAL`, commit 1 is only in the logical log. The log
+   is not fsynced.
+2. A reader holds a read transaction at the backfilled end of the WAL. A
+   passive checkpoint writes commit 1 into the WAL. Its pager commit does not
+   fsync the WAL under NORMAL (`core/storage/pager.rs:4901`). The backfill
+   copies no frame, so the WAL sync of the backfill does not run, and the DB
+   sync is skipped (`core/mvcc/database/checkpoint.rs:3345-3347`). The pass
+   returns OK.
+3. The checkpoint truncates the logical log (`checkpoint.rs:3265-3295`).
+   Commit 2 then writes a new log header and its record at offset 0.
+4. The power loss writes back the log pages and not the WAL pages. No fsync
+   orders the two files, so this is a legal outcome.
+5. Recovery finds no WAL frame for commit 1 and replays commit 2 from the
+   log. It returns `[2]`.
+
+A NORMAL power loss may lose the most recent commits. Here it loses commit 1
+and keeps commit 2, which committed after it. A later transaction can then
+refer to rows that do not exist. The image that drops all unsynced writes
+recovers `[]`, which is a prefix. Row 29 is the same window with the strict
+image.
+
+- Expected: the recovered rows are `[]`, `[1]` or `[1, 2]`.
+- Actual: `[2]`, in 3 of 3 runs.
+- Controls: under FULL the same schedule recovers `[1, 2]`. Under NORMAL
+  with no pinned reader, the backfill copies the frames and syncs the WAL,
+  and recovery gives `[1, 2]`.
+- Model: config `normalWithReaderTwoKeys` fails `NormalPrefix`. The
+  deterministic replay is `recoveryNormalTwoKeyPrefixTests` in
+  `specs/RecoveryTests.qnt`. With `FixCkCommitSyncsWal` (the checkpoint pager
+  commit fsyncs the WAL under NORMAL too) the config passes. The Rust fix is
+  not tested. The Busy-arm WAL fsync probe of row 29 is not a full fix for
+  the reason given there: a pass can also return OK after copying zero frames.
+- Test: `harness/repro/normal-power-loss-file-order.patch`. It adds
+  `UnreliableIo::files_keeping_unsynced`, which builds the image where the
+  OS wrote back every unsynced write of some files and none of the others.
+
+Row 32 uses the same window with one key. If commit 1 was durable in the log
+before the checkpoint (a FULL commit, or a reopen that recovered it), the
+image that keeps the log truncate and drops the WAL frame loses it. The
+recovered state is a prefix, but it is older than a commit that an fsync had
+made durable. In the Rust test a FULL commit of 42 is lost after a NORMAL
+checkpoint. Both rows need the WAL frame of the checkpoint to reach disk
+before the log changes. Under FULL the pager commit fsyncs the WAL first.
 
 ## Engine bug lead: a failed B pass and a pager pin
 
