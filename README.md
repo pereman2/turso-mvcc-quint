@@ -28,11 +28,11 @@ leave out.
 
 ## Run the Quint checks
 
-You need Node.js, Java 17 or later, and Quint 0.33.1. Quint downloads
+You need Node.js, Java 17 or later, and Quint 0.35.0. Quint downloads
 Apalache the first time that it model checks.
 
 ```bash
-npm install -g @informalsystems/quint@0.33.1
+npm install -g @informalsystems/quint@0.35.0
 cd specs
 make typecheck
 make variants WORKERS=4 ONLY="noSnapshotClamp noGcWait noBackfillStop setvalRace noDeferDeletes issue11501 issue11502 issue8004"

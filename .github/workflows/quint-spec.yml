@@ -37,7 +37,7 @@ jobs:
           distribution: "temurin"
           java-version: "21"
       - name: Install Quint
-        run: npm install -g @informalsystems/quint@0.33.1
+        run: npm install -g @informalsystems/quint@0.35.0
       - name: Typecheck the specs
         run: make typecheck
       # Each variant below must fail the invariant that its comment names.

@@ -4,3 +4,4 @@ specs/traces/
 specs/states/
 harness/target/
 scripts/__pycache__/
+specs/.slice-*.qnt

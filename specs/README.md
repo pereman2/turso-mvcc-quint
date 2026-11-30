@@ -130,10 +130,10 @@ These results are evidence within these bounds and this model, not proof.
 
 You need Node.js, Java and Quint. Quint downloads Apalache itself.
 
-1. Install Quint 0.33.1 from npm:
+1. Install Quint 0.35.0 from npm:
 
    ```bash
-   npm install -g @informalsystems/quint@0.33.1
+   npm install -g @informalsystems/quint@0.35.0
    ```
 
    If you install it into another directory, give its path to make, for
