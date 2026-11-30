@@ -113,6 +113,9 @@ module MvccPassiveSchema {
                                 // PRAGMA wal_checkpoint(TRUNCATE) with the passive flag on.
                                 // The auto-checkpoint is passive in both (mod.rs:3700-3708).
   const CheckpointOwnerReaders: bool // a checkpoint can run on the connection of an open reader
+  const TrackMidPublish: bool   // true: record in seen each reader step that runs between two
+                                // steps of the mode T publish. Only the reach* witnesses and
+                                // truncateMidPublish set it, so other state counts stay the same.
   const GcSamplesFirst: bool    // GC samples lwm and the floor, then applies the rules per chain
   const SyncObjectMap: bool     // true: each row commit records its object map (portable changes).
   const RowidCache: str         // "off": no rowid allocator cache in the model. "on": the code,
@@ -707,7 +710,7 @@ module MvccPassiveSchema {
     pub.get(o) != 0,
     rd' = rd.setBy(r, x => { ...x, pc: "prepared", o: o, root: pub.get(o), gen: gen,
                              cookie: pubCookie }),
-    UnchangedForReaders, seen' = seen, err' = err,
+    UnchangedForReaders, seen' = seen.union(MidMark("prepare")), err' = err,
   }
 
   action ReaderPin(r: str): bool = all {
@@ -727,7 +730,14 @@ module MvccPassiveSchema {
       clock < MaxTs,
       if (checks and GuardGenerationGate and rd.get(r).gen != gen) all {
         rd' = rd.set(r, IdleRd),
-        seen' = seen.union(Set("SchemaUpdatedGen")),
+        // SchemaUpdatedGenCurrent: the statement was compiled against the
+        // shared schema as it is now, so the reprepare changes nothing. In
+        // mode T a prepare between the schema step and the generation step
+        // gets the new roots and the old generation.
+        seen' = seen.union(Set("SchemaUpdatedGen"))
+                    .union(if (TrackMidPublish and rd.get(r).root == pub.get(rd.get(r).o)
+                               and rd.get(r).cookie == pubCookie)
+                             Set("SchemaUpdatedGenCurrent") else Set()),
         clock' = clock,
       }
       else if (GuardBusyOnUnpublished and ddl.pc == "preparing") all {
@@ -779,7 +789,7 @@ module MvccPassiveSchema {
     rd.get(r).pc == "active",
     if (rd.get(r).root < 0) all {
       rd' = rd.setBy(r, x => { ...x, pc: "open", pm: NewPm(r), tid: TidOwner(x.root) }),
-      seen' = seen, err' = err,
+      seen' = seen.union(MidMark("open")), err' = err,
     }
     else {
       val cands = OwnersAt(rd.get(r).root, rd.get(r).b)
@@ -792,7 +802,7 @@ module MvccPassiveSchema {
       }
       else all {
         rd' = rd.setBy(r, x => { ...x, pc: "open", pm: NewPm(r), tid: LowestEnd(cands) }),
-        seen' = seen, err' = err,
+        seen' = seen.union(MidMark("open")), err' = err,
       }
     },
     UnchangedForReaders,
@@ -846,7 +856,13 @@ module MvccPassiveSchema {
         seen' = seen.union(
                   if (rdbl and Pages.contains(page) and LastImg.img.get(page).own != o)
                     Set("ReadOldOwner")
-                  else Set()),
+                  else Set())
+                .union(MidMark("read"))
+                // The reader compiled a temporary id, and GuardRefreshRoot
+                // read the page of a binding that this publish made readable.
+                .union(if (TrackMidPublish and MidPublish and rd.get(r).root < 0
+                           and rdbl and page > 0)
+                         Set("ReadMidRefresh") else Set()),
       }
     },
     rd' = rd.setBy(r, x => { ...x, pc: "active" }),
@@ -1278,6 +1294,24 @@ module MvccPassiveSchema {
                                 modeled variable, so the model merges them.
        CheckpointPublishGen     schema_generation (csm.rs:2137-2147). */
   val MidPublish: bool = Set("roots", "header", "schema").contains(ck.pc)
+
+  // The seen name of a reader step that runs after the publish step pc.
+  // Quint has no string concatenation, so the names are spelled out.
+  pure def MidName(kind: str, pc: str): str =
+    if (kind == "prepare")
+      (if (pc == "roots") "PrepareMidRoots" else if (pc == "header") "PrepareMidHeader"
+       else "PrepareMidSchema")
+    else if (kind == "open")
+      (if (pc == "roots") "OpenMidRoots" else if (pc == "header") "OpenMidHeader"
+       else "OpenMidSchema")
+    else
+      (if (pc == "roots") "ReadMidRoots" else if (pc == "header") "ReadMidHeader"
+       else "ReadMidSchema")
+
+  // With TrackMidPublish: the seen name of a reader step that runs between
+  // two publish steps, else nothing.
+  def MidMark(kind: str): Set[str] =
+    if (TrackMidPublish and MidPublish) Set(MidName(kind, ck.pc)) else Set()
 
   action CheckpointPublishRoots: bool = all {
     Mode == "truncateFlagOn",
@@ -2056,6 +2090,23 @@ module MvccPassiveSchema {
     not(Objs.exists(o => LoggedLive(o) and ins.get(o).ts > Meta and Meta > 0))
   // Mode T: a reader begins between two parts of the publish.
   val NeverBeginsMidPublish: bool = not(seen.contains("BeginMidPublish"))
+  // Mode T with TrackMidPublish: a reader prepares, opens or reads after the
+  // named publish step (Roots, Header, Schema) and before the next one.
+  val NeverPreparesMidRoots: bool = not(seen.contains("PrepareMidRoots"))
+  val NeverPreparesMidHeader: bool = not(seen.contains("PrepareMidHeader"))
+  val NeverPreparesMidSchema: bool = not(seen.contains("PrepareMidSchema"))
+  val NeverOpensMidRoots: bool = not(seen.contains("OpenMidRoots"))
+  val NeverOpensMidHeader: bool = not(seen.contains("OpenMidHeader"))
+  val NeverOpensMidSchema: bool = not(seen.contains("OpenMidSchema"))
+  val NeverReadsMidRoots: bool = not(seen.contains("ReadMidRoots"))
+  val NeverReadsMidHeader: bool = not(seen.contains("ReadMidHeader"))
+  val NeverReadsMidSchema: bool = not(seen.contains("ReadMidSchema"))
+  // A read mid-publish maps a temporary id to the page that the roots step
+  // just made readable (GuardRefreshRoot).
+  val NeverReadsMidRefresh: bool = not(seen.contains("ReadMidRefresh"))
+  // begin_tx refuses a statement that was compiled against the current
+  // shared schema (a spurious SchemaUpdated).
+  val NeverSchemaUpdatedGenCurrent: bool = not(seen.contains("SchemaUpdatedGenCurrent"))
   // An inner commit's auto-checkpoint commits a frame on the connection of a
   // reader that is still in txs and still pinned.
   val NeverAutoCheckpointOnReader: bool = not(ck.history.contains("autoOwnerCommit"))
