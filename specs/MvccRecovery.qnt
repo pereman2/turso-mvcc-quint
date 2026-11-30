@@ -727,6 +727,11 @@ module MvccRecovery {
     val fixUsed = Keys.exists(k => ck.wset.get(k) == NotWritten
                                    and stamped.get(k) != store.get(k))
     val after = Keys.mapBy(k => gcChain(stamped.get(k), durable, flag, readerGcFloor, readerLwm))
+    // One pass drops the last current version of one key and keeps a
+    // current version of another key that is stamped above the GC floor.
+    val split = Keys.exists(k1 => Keys.exists(k2 =>
+      stamped.get(k1).exists(x => x.b > 0 and x.e == Inf) and after.get(k1) == Set()
+      and after.get(k2).exists(x => x.b > 0 and x.e == Inf and x.mat > readerGcFloor)))
     all {
       store' = after,
       ck' = ckIdle,
@@ -734,6 +739,7 @@ module MvccRecovery {
       hist' = hist, floor' = floor,
       seen' = seen
         .union(if (fixUsed) Set("StampFixUsed") else Set())
+        .union(if (split) Set("SplitFloorGc") else Set())
         .union(if (ck.kind == "truncflag" and ck.nonempty) Set("TruncFlagDone") else Set()),
       reader' = reader,
       mode' = mode, flag' = flag, clock' = clock, truth' = truth, durable' = durable,
@@ -1237,6 +1243,9 @@ module MvccRecovery {
         rb.ok and rebuildReads(rb, Keys) == truth and (not(replays) or rb.replayMax > rb.meta))
   val NeverReadOnlyWalOpen: bool = not(readOnlyWalOpen(false))
   val NeverReadOnlyWalOpenReplays: bool = not(readOnlyWalOpen(true))
+  // One GC pass drops the last current version of one key at the floor and
+  // keeps the current version of another key above it.
+  val NeverSplitFloorGc: bool = not(seen.contains("SplitFloorGc"))
   // A crash at one recovery step, then an open that finishes with the
   // committed rows. One check for each step of the open, in code order.
   val NeverReopenAfterBackfill: bool = not(seen.contains("ReopenAfterBackfill"))

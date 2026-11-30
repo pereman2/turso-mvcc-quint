@@ -1710,6 +1710,66 @@ module normalTwoCrashes {
   ).* from "./MvccRecovery"
 }
 
+// Expect NormalPrefix to fail: as normalTwoCrashes, and a passive backfill can
+// copy no frame. An open recovers commit 1 from a durable log. A zero-frame
+// pass writes it to the WAL without fsync and truncates the log. A power
+// loss that keeps the log truncate and drops the WAL frame loses commit 1,
+// which was durable (FINDINGS row 32).
+// Invariants: NormalPrefix
+module normalTwoCrashesSkip {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 2,
+    MaxFails = 0,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = true,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect no error: as normalTwoCrashesSkip, with FixCkCommitSyncsWal.
+// Invariants: TypeOK RunCorrect NormalPrefix NormalRecoveryStable OpenSucceeds
+module normalTwoCrashesSkipFixed {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 2,
+    MaxFails = 0,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = true,
+    FixCkCommitSyncsWal = true,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
 // Expect no error for passive backfill capped at an intermediate WAL frame.
 // Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix OpenSucceeds
 module normalPartialBackfill {
@@ -2416,4 +2476,207 @@ module reachBackfillSkippedFull {
     FixCkCommitSyncsWal = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
+}
+
+// Expect NormalPrefix to fail: normalWithReader with two keys. Under NORMAL
+// a commit of key b is only in the log. The checkpoint writes it to the WAL
+// without fsync, a slot-0 reader makes the backfill copy no frame, and the
+// checkpoint truncates the log. A commit of key a restarts the log. A power
+// loss that keeps the log writes and drops the WAL frame recovers a without
+// b, which is not a prefix of the commit order (FINDINGS row 31).
+// Invariants: NormalPrefix
+module normalWithReaderTwoKeys {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithReader
+  val TypeOK = Recovery::TypeOK
+  val RunCorrect = Recovery::RunCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val NormalPrefix = Recovery::NormalPrefix
+  val NormalRecoveryStable = Recovery::NormalRecoveryStable
+  val OpenSucceeds = Recovery::OpenSucceeds
+  val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
+  val ReaderPinCorrect = Recovery::ReaderPinCorrect
+  val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
+}
+
+// Expect no error: as normalWithReaderTwoKeys, with FixCkCommitSyncsWal.
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
+module normalWithReaderTwoKeysFixed {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = true,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithReader
+  val TypeOK = Recovery::TypeOK
+  val RunCorrect = Recovery::RunCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val NormalPrefix = Recovery::NormalPrefix
+  val NormalRecoveryStable = Recovery::NormalRecoveryStable
+  val OpenSucceeds = Recovery::OpenSucceeds
+  val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
+  val ReaderPinCorrect = Recovery::ReaderPinCorrect
+  val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
+}
+
+// Expect no error under FULL with a user reader and passive checkpoint.
+// Two keys, so one GC pass can treat their chains differently.
+// Invariants: TypeOK RecoveryCorrect DbFileReadsCorrect OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
+module fullWithReaderTwoKeys {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "full",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithReader
+  val TypeOK = Recovery::TypeOK
+  val RecoveryCorrect = Recovery::RecoveryCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val OpenSucceeds = Recovery::OpenSucceeds
+  val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
+  val ReaderPinCorrect = Recovery::ReaderPinCorrect
+  val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
+}
+
+// Expect no error for passive backfill capped at an intermediate WAL frame.
+// Two keys, so one GC pass can treat their chains differently.
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix OpenSucceeds
+module normalPartialBackfillTwoKeys {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 3,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithPartialBackfill
+  val TypeOK = Recovery::TypeOK
+  val RunCorrect = Recovery::RunCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val NormalPrefix = Recovery::NormalPrefix
+  val OpenSucceeds = Recovery::OpenSucceeds
+}
+
+// Expect NeverSplitFloorGc to fail: with two keys, one GC pass drops the
+// last current version of one key and keeps the other above the GC floor.
+// Invariants: NeverSplitFloorGc
+module reachSplitFloorGc {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithReader
+  val TypeOK = Recovery::TypeOK
+  val RunCorrect = Recovery::RunCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val NormalPrefix = Recovery::NormalPrefix
+  val NormalRecoveryStable = Recovery::NormalRecoveryStable
+  val OpenSucceeds = Recovery::OpenSucceeds
+  val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
+  val ReaderPinCorrect = Recovery::ReaderPinCorrect
+  val NeverSplitFloorGc = Recovery::NeverSplitFloorGc
+  val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
 }

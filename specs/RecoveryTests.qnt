@@ -221,6 +221,25 @@ module recoveryNormalTests {
       .expect(fs.wal.length() == 0 and op.expected.ts == 2 and NormalRecoveryStable)
       .then(reopenRetainedLog)
 
+  // FINDINGS row 32. Commit 1 is durable in the log after a reopen. A
+  // zero-frame pass leaves its WAL frame unsynced and truncates the log. A
+  // power loss that keeps the truncate and drops the WAL frame loses it.
+  run powerLossKeepsLogTruncateLosesDurableCommitTest =
+    Init
+      .then(commitRow)
+      .then(Crash("mem", false, false))
+      .then(OpenStart(true))
+      .expect(floor == 1 and reads.get("a") == 1 and lg.disk.length() == 1)
+      .then(commitCheckpoint)
+      .then(CkBackfillNone)
+      .then(CkTruncLog)
+      .expect(fs.wal.length() == 1 and fs.walDisk == 0 and lg.file == List()
+        and lg.disk.length() == 1)
+      .then(Crash("mem", false, false))
+      .expect(fs.wal.length() == 0 and lg.disk == List()
+        and rebuildReads(openOutcome(true, false), Keys).get("a") == 0
+        and floor == 1 and not(NormalPrefix))
+
   run powerLossAfterReopenTest =
     Init
       .then(commitRow)
@@ -712,4 +731,67 @@ module recoveryNormalTwoKeyRule3Tests {
   run walEndFloorLosesBTest = walEndFloorLosesB
   run fullBackfillDropsBTest = fullBackfillDropsB
   run powerLossAfterSplitTest = powerLossAfterSplit
+}
+
+// FINDINGS row 31: the two-key counterexample of normalWithReaderTwoKeys.
+// A slot-0 reader makes the passive backfill copy no frame under NORMAL, so
+// the WAL frame of commit 1 is never synced. The checkpoint truncates the
+// log, and commit 2 restarts it. A power loss that keeps the log writes and
+// drops the unsynced WAL frame recovers commit 2 without commit 1.
+module recoveryNormalTwoKeyPrefixTests {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+
+  action commit(k: str): bool =
+    CommitWrite(k, false).then(CommitAppendDone).then(CommitFsync).then(CommitPublish)
+
+  action zeroFrameCheckpoint =
+    Init
+      .then(commit("b"))
+      .then(ReaderPin)
+      .expect(reader.dbFile and reader.mark == 1)
+      .then(CkBegin("passive").then(CkCommit).then(CkPublish))
+      .then(CkBackfill)
+      .expect(ck.pc == "trunclog" and fs.wal.length() == 1 and fs.walDisk == 0
+        and fs.nBackfill == 0 and floor == 0)
+      .then(CkTruncLog)
+      .expect(lg.file == List() and lg.hfile == "None")
+      .then(commit("a"))
+      .expect(truth == Map("a" -> 2, "b" -> 1) and lg.file.length() == 1
+        and lg.disk == List() and fs.walDisk == 0)
+
+  run logKeptWalDroppedIsNotAPrefixTest =
+    zeroFrameCheckpoint
+      .then(Crash("mem", false, false))
+      .expect(fs.wal.length() == 0 and lg.disk.length() == 1
+        and rebuildReads(openOutcome(true, false), Keys) == Map("a" -> 2, "b" -> 0)
+        and hist.keys().forall(t => hist.get(t) != Map("a" -> 2, "b" -> 0))
+        and not(NormalPrefix))
+
+  run strictPowerLossIsAPrefixTest =
+    zeroFrameCheckpoint
+      .then(Crash("disk", false, false))
+      .expect(rebuildReads(openOutcome(true, false), Keys) == Map("a" -> 0, "b" -> 0)
+        and NormalPrefix)
 }

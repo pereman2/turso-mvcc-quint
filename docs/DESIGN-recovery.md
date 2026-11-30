@@ -339,7 +339,8 @@ acknowledged rows. `RunCorrect` checks reads after recovery.
 
 The profile uses full backfill. A skipped backfill after a successful open
 can leave an unsynced WAL and an unsynced truncate of a previously durable
-log. Their persistence order remains open in gap 19 and FINDINGS row 29.
+log. "Repeated NORMAL power loss with a skipped backfill" below checks that
+case.
 
 The replay starts with commit 1 in the WAL and both commits in the log.
 Recovery syncs the DB at commit 1. Before WAL fsync, a second power loss can
@@ -668,6 +669,67 @@ cd specs
 make variants SPECS=MvccRecovery ONLY="leadA leadAFixed reachReadOnlyWalOpenReplays \
   normalReadOnlyOpen normalReadOnlyOpenWithWal fullReadOnlyReadsWal \
   normalReadOnlyReadsWal reachReadOnlyWalOpenNormal"
+```
+
+## Two keys
+
+The one-key profiles compare the recovered value of one row with the
+committed history. A later write of the same key hides an earlier commit
+that recovery lost, and a delete gives the same value 0 as the empty
+table. Two keys expose both cases. Each profile below copies a one-key
+profile and sets `Keys = Set("a", "b")`.
+
+| Module | Result | States |
+|---|---|---:|
+| `fullWithReaderTwoKeys` | No error | 297,015 |
+| `normalPartialBackfillTwoKeys` | No error | 326,478 |
+| `normalWithReaderTwoKeys` | `NormalPrefix` fails (`FINDINGS.md` row 31) | 10,513 |
+| `normalWithReaderTwoKeysFixed` | No error with `FixCkCommitSyncsWal` | 448,171 |
+| `reachSplitFloorGc` | `NeverSplitFloorGc` fails as expected: one GC pass drops the last current version of one key and keeps the other above the GC floor | 441,951 |
+
+The `normalWithReaderTwoKeys` counterexample: under NORMAL, commit 1 writes
+`b` to the log only. A reader pins slot 0. The passive checkpoint writes
+`b` to the WAL without fsync, its backfill copies no frame, and it truncates
+the log. Commit 2 writes `a` to a new log. The power loss keeps the log
+writes and drops the WAL frame. Recovery replays `a = 2` and has no `b`.
+No commit point had `a = 2` and `b = 0`, so the result is not a prefix of
+the commit order. The model chooses the survival of each file
+independently. POSIX gives no write-back order between files without an
+fsync, so this image is legal. The Rust test in
+`harness/repro/normal-power-loss-file-order.patch` recovers `[2]` after
+commits 1 and 2 on Turso main `4874c76f5`. The deterministic replay is
+`recoveryNormalTwoKeyPrefixTests`.
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="fullWithReaderTwoKeys normalPartialBackfillTwoKeys \
+  normalWithReaderTwoKeys normalWithReaderTwoKeysFixed reachSplitFloorGc"
+quint test RecoveryTests.qnt --main recoveryNormalTwoKeyPrefixTests --max-samples 1
+```
+
+## Repeated NORMAL power loss with a skipped backfill
+
+`normalTwoCrashesSkip` is `normalTwoCrashes` with `PassiveBackfillSkips`.
+`NormalPrefix` fails in 4,055 states (`FINDINGS.md` row 32). A process
+crash keeps commit 1 in the log, and the reopen makes it the durability
+floor. A passive pass then writes it to the WAL without fsync, copies no
+frame, and truncates the log. A power loss that keeps the truncate and
+drops the WAL frame recovers the empty table. This answers the persistence
+order question that "Repeated NORMAL power loss" left open: an unsynced log
+truncate that reaches disk before the unsynced WAL frame loses a durable
+commit. With `FixCkCommitSyncsWal`, `normalTwoCrashesSkipFixed` finds no
+error in 498,905 states.
+
+The Rust test makes the commit durable with a FULL commit instead of a
+reopen, as in row 29. With the strict image the row survives, which is why
+the row 29 test passes since `d52ed55ca`. With the image that keeps the log
+truncate it is lost. The replay is
+`powerLossKeepsLogTruncateLosesDurableCommitTest` in `recoveryNormalTests`.
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="normalTwoCrashesSkip normalTwoCrashesSkipFixed"
+quint test RecoveryTests.qnt --main recoveryNormalTests --max-samples 1
 ```
 
 ## What the model leaves out
