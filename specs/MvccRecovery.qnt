@@ -293,6 +293,19 @@ module MvccRecovery {
   pure def rebuildReads(rb: Rebuild, ks: Set[str]): str -> int =
     ks.mapBy(k => readAt(rb.chains.get(k), rb.db.get(k), rb.clock))
 
+  // The crash tag of each recovery step, and the tag of a later open that
+  // finishes with the committed rows after that crash.
+  pure val RecoveryStepCrash: str -> str = Map(
+    "backfill" -> "CrashAtBackfill", "header" -> "CrashAtHeader",
+    "fsynclog" -> "CrashAtFsyncLog", "truncwal" -> "CrashAtTruncWal",
+    "replay" -> "CrashAtReplay")
+  pure val ReopenAfter: str -> str = Map(
+    "CrashAtBackfill" -> "ReopenAfterBackfill", "CrashAtSyncDb" -> "ReopenAfterSyncDb",
+    "CrashAtSyncDbDropped" -> "ReopenAfterSyncDbDropped", "CrashAtHeader" -> "ReopenAfterHeader",
+    "CrashAtFsyncLog" -> "ReopenAfterFsyncLog", "CrashAtFsyncLogTorn" -> "ReopenAfterFsyncLogTorn",
+    "CrashAtTruncWal" -> "ReopenAfterTruncWal", "CrashAtSyncWalKept" -> "ReopenAfterSyncWalKept",
+    "CrashAtSyncWalGone" -> "ReopenAfterSyncWalGone", "CrashAtReplay" -> "ReopenAfterReplay")
+
   val normal: bool = SyncMode == "normal"
   pure def maxI(a: int, b: int): int = if (a > b) a else b
   pure def minI(a: int, b: int): int = if (a < b) a else b
@@ -788,6 +801,18 @@ module MvccRecovery {
                else fs.wal
     val lostAcked = lg.file.select(r => r.ts <= lastAcked and not(hasFrame(lg.disk, r))).length() > 0
     val tornFirstAppend = tornHdr and writeOpen and cm.hdr and fs.wal.length() > 0
+    // The recovery step that a crash interrupts. syncdb counts only when the
+    // crash drops the copied pages. syncwal splits on whether the WAL frames
+    // survive the unsynced truncate. fsynclogTorn tears the fresh header.
+    val crashAt =
+      if (mode != "open") "other"
+      else if (op.pc == "syncdb")
+        (if (not(dbMemKept) and (fs.dbMem != fs.dbDisk or fs.metaMem != fs.metaDisk))
+           "CrashAtSyncDbDropped" else "CrashAtSyncDb")
+      else if (op.pc == "fsynclog" and tornHdr) "CrashAtFsyncLogTorn"
+      else if (op.pc == "syncwal")
+        (if (wal2.length() > 0) "CrashAtSyncWalKept" else "CrashAtSyncWalGone")
+      else RecoveryStepCrash.get(op.pc)
     val tags = Set()
       .union(if (ck.kind == "blocking" and ck.nonempty and fs.wal.length() > 0
                  and Set("truncwait", "truncwal").contains(ck.pc) and hd == "None")
@@ -799,6 +824,7 @@ module MvccRecovery {
                Set("LostUnsynced") else Set())
       .union(if (mode == "open" and Set("fsynclog", "truncwal", "syncwal", "replay").contains(op.pc))
                Set("CrashInRecovery") else Set())
+      .union(if (mode == "open") Set(crashAt) else Set())
     all {
       not(CrashOnlyWhenIdle) or cleanClose,
       hist' = hist, floor' = floor,
@@ -814,7 +840,7 @@ module MvccRecovery {
       cm' = { ...cm, on: false, stage: "" },
       store' = Keys.mapBy(k => Set()),
       ck' = ckIdle,
-      op' = { ...noOpen, crash: if (tornFirstAppend) "tornFirstAppend" else "other",
+      op' = { ...noOpen, crash: if (tornFirstAppend) "tornFirstAppend" else crashAt,
               expected: op.expected },
       cnt' = { ...cnt, crash: cnt.crash + 1 },
       leakSnap' = -1,
@@ -848,6 +874,13 @@ module MvccRecovery {
     cm' = cm, ck' = ck, cnt' = cnt,
   }
 
+  // The tag of an open that finishes with the committed rows after a crash
+  // that interrupted recovery.
+  def reopenTags(rb: Rebuild): Set[str] =
+    if (ReopenAfter.keys().contains(op.crash) and rebuildReads(rb, Keys) == truth)
+      Set(ReopenAfter.get(op.crash))
+    else Set()
+
   // The startup decision of a read-write open with passive flag f
   // (maybe_complete_interrupted_checkpoint_nonblock, mod.rs:9179). A
   // read-only open does not continue, so the invariants check it on the down
@@ -877,7 +910,7 @@ module MvccRecovery {
         replayTop' = replayTop,
       } else all {
         GoRun(f, rb),
-        seen' = seen.union(tags),
+        seen' = seen.union(tags).union(reopenTags(rb)),
       },
     }
   }
@@ -980,6 +1013,7 @@ module MvccRecovery {
     all {
       GoRun(op.f, rb),
       seen' = seen
+        .union(reopenTags(rb))
         .union(if (repaired) Set("OpenNoLogOk") else Set())
         .union(if (repaired and not(op.f)) Set("OpenNoLogFlagOffOk") else Set())
         .union(if (repaired and op.crash == "tornFirstAppend") Set("OpenAfterTornFirstAppendOk")
@@ -1188,6 +1222,22 @@ module MvccRecovery {
   val NeverTruncFlagDone: bool = not(seen.contains("TruncFlagDone"))
   // A crash after the recovery header write and before the WAL truncate.
   val NeverCrashInRecovery: bool = not(seen.contains("CrashInRecovery"))
+  // A crash at one recovery step, then an open that finishes with the
+  // committed rows. One check for each step of the open, in code order.
+  val NeverReopenAfterBackfill: bool = not(seen.contains("ReopenAfterBackfill"))
+  val NeverReopenAfterSyncDb: bool = not(seen.contains("ReopenAfterSyncDb"))
+  // The crash drops the DB pages that recovery copied and did not sync.
+  val NeverReopenAfterSyncDbDropped: bool = not(seen.contains("ReopenAfterSyncDbDropped"))
+  val NeverReopenAfterHeader: bool = not(seen.contains("ReopenAfterHeader"))
+  val NeverReopenAfterFsyncLog: bool = not(seen.contains("ReopenAfterFsyncLog"))
+  // The crash tears the fresh header that recovery wrote for a missing log.
+  val NeverCrashAtFsyncLogTorn: bool = not(seen.contains("CrashAtFsyncLogTorn"))
+  val NeverReopenAfterFsyncLogTorn: bool = not(seen.contains("ReopenAfterFsyncLogTorn"))
+  val NeverReopenAfterTruncWal: bool = not(seen.contains("ReopenAfterTruncWal"))
+  // The WAL truncate was not fsynced. The WAL frames survive, or they do not.
+  val NeverReopenAfterSyncWalKept: bool = not(seen.contains("ReopenAfterSyncWalKept"))
+  val NeverReopenAfterSyncWalGone: bool = not(seen.contains("ReopenAfterSyncWalGone"))
+  val NeverReopenAfterReplay: bool = not(seen.contains("ReopenAfterReplay"))
   // An async truncate erases a newer append.
   val NeverAppendErased: bool = not(seen.contains("AppendErased"))
   // A log truncate fails after the writer restarted its CRC.

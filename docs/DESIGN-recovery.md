@@ -536,6 +536,59 @@ recovered row, checkpoint timestamp and zero logical-log replay. The
 state exploration still permits a crash before failure cleanup.
 See [the engine replay commands](../harness/repro/README.md#truncate-busy-recoverypatch).
 
+## Crashes at each recovery step
+
+A read-write open with WAL frames runs these steps in order on Turso main
+`4874c76f5` (`core/mvcc/database/mod.rs`): backfill the WAL into the DB file
+(`DriveCheckpoint`, 9308-9328), sync the DB file (`AwaitDbFileSync`,
+9329-9364), write the log header (`RetryHeader`, 9370-9384), sync the log
+(9391-9409), check the header CRC (9410-9433), then truncate and sync the
+WAL (`DriveFinalTruncate`, 9435-9450). Log replay follows. The model has one
+action for each step: `OpenBackfill`, `OpenSyncDb`, `OpenHeader`,
+`OpenFsyncLog`, `OpenTruncWal`, `OpenSyncWal` and `OpenFinish`.
+
+`reachCrashInRecovery` (2,411 states in this run) only shows that some
+crash after the header write is reachable. A crash now records the step
+it interrupts in `op.crash`. The next open that ends with the committed
+rows adds a `ReopenAfter*` event.
+Each witness below uses the `twoCrashes` bounds with full sync, passive
+checkpoints and PR #9770 on. It must fail its `Never*` check.
+
+| Witness module | Crash point | States |
+|---|---|---:|
+| `reachReopenAfterBackfill` | Before the WAL copy | 10,721 |
+| `reachReopenAfterSyncDb` | After the copy, before the DB fsync | 12,438 |
+| `reachReopenAfterSyncDbDropped` | The same, and the crash drops the copied pages | 14,794 |
+| `reachReopenAfterHeader` | After the DB fsync, before the header write | 16,377 |
+| `reachReopenAfterFsyncLog` | After the header write, before the log fsync | 18,897 |
+| `reachReopenAfterTruncWal` | After the log fsync, before the WAL truncate | 23,923 |
+| `reachReopenAfterSyncWalKept` | After the WAL truncate, before its fsync; the WAL frames survive | 26,981 |
+| `reachReopenAfterSyncWalGone` | The same; the truncate survives | 9,291 |
+| `reachReopenAfterReplay` | After the WAL fsync, before replay ends | 9,039 |
+| `reachCrashAtFsyncLogTorn` | The crash tears the fresh header written for a missing log | 9,733 |
+| `reachReopenAfterFsyncLogTorn` | The same, and the torn header reads as zeros | 38,178 |
+
+With `TornHeaderGarbage` on, a torn fresh header leaves an invalid header
+next to WAL frames. Every later open refuses with case 3, which
+`RECOVERY_SEMANTICS.md` states as intended. This is the recovery-time form
+of `leadB`. If the torn bytes read as zeros, the next open finishes the
+checkpoint (`reachReopenAfterFsyncLogTorn`).
+
+The extra `op.crash` values change the state counts of the passing
+two-crash profiles: `twoCrashes` checked 76,230 states and
+`normalTwoCrashes` 340,449 states, both without a violation. The
+one-crash profiles cannot crash during recovery, so their counts do not
+change.
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="twoCrashes normalTwoCrashes reachCrashInRecovery \
+  reachReopenAfterBackfill reachReopenAfterSyncDb reachReopenAfterSyncDbDropped \
+  reachReopenAfterHeader reachReopenAfterFsyncLog reachReopenAfterTruncWal \
+  reachReopenAfterSyncWalKept reachReopenAfterSyncWalGone reachReopenAfterReplay \
+  reachCrashAtFsyncLogTorn reachReopenAfterFsyncLogTorn"
+```
+
 ## What the model leaves out
 
 - Multiple readers, reader upgrades, preparing dependencies, writer pins,
