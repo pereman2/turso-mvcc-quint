@@ -163,6 +163,9 @@ The open does not restore `max_appended_commit_ts`. The model sets `maxApp` to
   timestamp it covers. In the hypothetical pager sync control, `CkCommit`
   raises it too. The upper bound includes a commit in flight. When recovery
   finishes, `GoRun` resets `truth`, `hist` and `floor` to the recovered state.
+- `NormalPrefixAtClock`: `NormalPrefix` with `t` fixed to the recovered
+  timestamp. The rows of a delete equal the rows of an earlier point with
+  no row, so `NormalPrefix` alone can match the wrong point.
 - `NormalRecoveryStable`: at the first WAL-backed NORMAL open, save the
   timestamp and rows projected from the files. Check that result before
   replay and across a crash that interrupts recovery. The next successful
@@ -730,6 +733,34 @@ truncate it is lost. The replay is
 cd specs
 make variants SPECS=MvccRecovery ONLY="normalTwoCrashesSkip normalTwoCrashesSkipFixed"
 quint test RecoveryTests.qnt --main recoveryNormalTests --max-samples 1
+```
+
+## The commit point of a NORMAL open
+
+`NormalPrefix` accepts an open if its rows equal the rows of any commit
+point from the durability floor to the clock. A delete makes the rows equal
+those of an earlier point, so the check can accept the wrong point.
+`reachRowsMatchOtherPoint` reaches such an open (294 states).
+`NormalPrefixAtClock` also requires that the point is the recovered
+timestamp. It holds in every passing NORMAL profile it was added to:
+
+| Module | States |
+|---|---:|
+| `normalPassive` | 370,595 |
+| `normalTwoCrashes` | 340,449 |
+| `normalPartialBackfill` | 112,436 |
+| `normalWithReader` | 207,388 |
+| `normalWithReaderTwoKeysFixed` | 448,171 |
+| `normalTwoCrashesSkipFixed` | 498,905 |
+
+The `normalPassive` count was already 370,595 before this change. The
+338,859 in "Checks after removing the checkpoint log sync" is from an
+earlier model.
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="reachRowsMatchOtherPoint normalPassive normalTwoCrashes \
+  normalPartialBackfill normalWithReader normalWithReaderTwoKeysFixed normalTwoCrashesSkipFixed"
 ```
 
 ## What the model leaves out

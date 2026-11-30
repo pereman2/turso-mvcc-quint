@@ -1150,6 +1150,26 @@ module MvccRecovery {
         hist.keys().exists(t => t >= floor and t <= clock
                                 and hist.get(t) == rebuildReads(rb, Keys))))
 
+  // NormalPrefix with the commit point fixed by the recovered timestamp. A
+  // delete gives the same rows as an earlier point with no row, so the rows
+  // alone can match the wrong point.
+  val NormalPrefixAtClock: bool =
+    if (mode != "down") true
+    else OpenFlags.forall(f => OpenReadOnly.forall(ro =>
+      val rb = openOutcome(f, ro)
+      rb.ok implies all {
+        rb.clock >= floor, rb.clock <= clock, hist.keys().contains(rb.clock),
+        hist.get(rb.clock) == rebuildReads(rb, Keys),
+      }))
+
+  // A successful NORMAL open whose rows also equal those of another commit
+  // point in the NormalPrefix range. NormalPrefix alone cannot tell them apart.
+  val NeverRowsMatchOtherPoint: bool =
+    not(mode == "down" and OpenFlags.exists(f => OpenReadOnly.exists(ro =>
+      val rb = openOutcome(f, ro)
+      rb.ok and hist.keys().exists(t => t != rb.clock and t >= floor and t <= clock
+                                        and hist.get(t) == rebuildReads(rb, Keys)))))
+
   def matchesRecoveryPoint(rb: Rebuild): bool =
     rb.clock == op.expected.ts and rebuildReads(rb, Keys) == op.expected.rows
 

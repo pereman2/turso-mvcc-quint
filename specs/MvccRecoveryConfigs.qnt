@@ -1626,8 +1626,39 @@ module normal {
 
 // Expect no error: as mainPassive, with SyncMode NORMAL. A backfill always
 // copies the frames (and fsyncs the WAL).
-// Invariants: TypeOK RunCorrect NormalPrefix
+// Invariants: TypeOK RunCorrect NormalPrefix NormalPrefixAtClock
 module normalPassive {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 3,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false, true),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = false,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect NeverRowsMatchOtherPoint to fail: as normalPassive. A NORMAL open
+// gives rows that also match another commit point, for example an empty
+// table after a delete. NormalPrefixAtClock pins the point to the
+// recovered timestamp.
+// Invariants: NeverRowsMatchOtherPoint
+module reachRowsMatchOtherPoint {
   import MvccRecovery(
     Keys = Set("a"),
     MaxTs = 3,
@@ -1683,7 +1714,7 @@ module normalBackfillSkip {
 }
 
 // Expect no error with two NORMAL crashes and full backfill.
-// Invariants: TypeOK RunCorrect NormalPrefix NormalRecoveryStable OpenSucceeds
+// Invariants: TypeOK RunCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds
 module normalTwoCrashes {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1743,7 +1774,7 @@ module normalTwoCrashesSkip {
 }
 
 // Expect no error: as normalTwoCrashesSkip, with FixCkCommitSyncsWal.
-// Invariants: TypeOK RunCorrect NormalPrefix NormalRecoveryStable OpenSucceeds
+// Invariants: TypeOK RunCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds
 module normalTwoCrashesSkipFixed {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1771,7 +1802,7 @@ module normalTwoCrashesSkipFixed {
 }
 
 // Expect no error for passive backfill capped at an intermediate WAL frame.
-// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix OpenSucceeds
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalPrefixAtClock OpenSucceeds
 module normalPartialBackfill {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1803,6 +1834,7 @@ module normalPartialBackfill {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val OpenSucceeds = Recovery::OpenSucceeds
 }
 
@@ -1876,6 +1908,7 @@ module normalFailedTruncate {
   val TypeOK = Recovery::TypeOK
   val RunCorrect = Recovery::RunCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val NormalRecoveryStable = Recovery::NormalRecoveryStable
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val OpenSucceeds = Recovery::OpenSucceeds
@@ -1923,7 +1956,7 @@ module fullWithReader {
 }
 
 // Expect no error under NORMAL with a user reader and passive checkpoint.
-// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
 module normalWithReader {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1955,6 +1988,7 @@ module normalWithReader {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val NormalRecoveryStable = Recovery::NormalRecoveryStable
   val OpenSucceeds = Recovery::OpenSucceeds
   val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
@@ -2516,6 +2550,7 @@ module normalWithReaderTwoKeys {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val NormalRecoveryStable = Recovery::NormalRecoveryStable
   val OpenSucceeds = Recovery::OpenSucceeds
   val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
@@ -2524,7 +2559,7 @@ module normalWithReaderTwoKeys {
 }
 
 // Expect no error: as normalWithReaderTwoKeys, with FixCkCommitSyncsWal.
-// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
 module normalWithReaderTwoKeysFixed {
   import MvccRecovery(
     Keys = Set("a", "b"),
@@ -2556,6 +2591,7 @@ module normalWithReaderTwoKeysFixed {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val NormalRecoveryStable = Recovery::NormalRecoveryStable
   val OpenSucceeds = Recovery::OpenSucceeds
   val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
@@ -2636,6 +2672,7 @@ module normalPartialBackfillTwoKeys {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val OpenSucceeds = Recovery::OpenSucceeds
 }
 
@@ -2673,6 +2710,7 @@ module reachSplitFloorGc {
   val RunCorrect = Recovery::RunCorrect
   val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
   val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
   val NormalRecoveryStable = Recovery::NormalRecoveryStable
   val OpenSucceeds = Recovery::OpenSucceeds
   val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
