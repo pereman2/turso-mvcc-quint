@@ -540,7 +540,10 @@ impl SchemaDriver {
         } else {
             let table_id = self.table_ids[table];
             if self.ck.mv.rootpage_gc_protected(&table_id, floor) {
-                return refuse("rootpage_gc_protected keeps the row of a table");
+                let backfill = *self.ck.mv.backfill_floor.read();
+                return refuse(format!(
+                    "rootpage_gc_protected keeps the row of a table (sampled floor {floor:?}, backfill_floor {backfill:?})"
+                ));
             }
             RowID::new(table_id, RowKey::Int(1))
         };

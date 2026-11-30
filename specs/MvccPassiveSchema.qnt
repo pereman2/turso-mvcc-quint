@@ -20,7 +20,7 @@
  *   log records above the boundary.
  *
  * Each table has at most one row, inserted by its own commit after CREATE.
- * The row value is the commit timestamp of the insert.
+ * The row value is the commit timestamp of the insert, or of its update.
  *
  * Actors.
  *   DDL      one exclusive schema change at a time: Exec (copy the shared
@@ -73,7 +73,12 @@
  *   GcSamplesFirst  a GC call samples lwm and the floor, then drops chains
  *            in later steps (GcSample, GcApply, GcApplyCatalog, GcEnd).
  *
- * Not modeled: row updates and deletes, more than one ALTER per table,
+ *   RowUpdates  an UPDATE can change the row of a table once, so a row
+ *            chain has an ended version, and GC runs Rule 2 on it. The row
+ *            GC of a checkpoint pass runs in CheckpointFinish (gap 21).
+ *
+ * Not modeled: row deletes, more than one update per row, an update of a
+ * row that GC dropped from the store, more than one ALTER per table,
  * writes through a stale root page other than a read, readers without a WAL
  * mark, logical log truncation, aborts, VACUUM, multi-page B-trees, WAL
  * restart and the final blocking GC sweep of mode T, and a prepare inside
@@ -1570,7 +1575,7 @@ module MvccPassiveSchema {
   }
 
   /* With RowUpdates, the row GC of the pass (gap 21). TruncateWal samples
-     the lwm (checkpoint.rs:3412). GcTableRows stamps each chain of the write
+     the lwm (checkpoint.rs:3413). GcTableRows stamps each chain of the write
      set and runs gc_chain_now on it with that lwm and FinishFloor, without
      rootpage_gc_protected (checkpoint.rs:2175-2245). Finalize runs the same
      rules on every chain, with rootpage_gc_protected
@@ -1654,7 +1659,7 @@ module MvccPassiveSchema {
   // ---------------------------------------------------------------------------
   // Garbage collection of the version store
 
-  /* gc_version_chain on a row chain (mod.rs:8626-8690), passive form.
+  /* gc_version_chain on a row chain (mod.rs:8626-8689), passive form.
      Rule 1 drops versions with no begin and no end. A rollback removes the
      versions that its transaction created and clears the end it set
      (rollback_version_chain, mod.rs:7283), so such a version is a B-tree row
