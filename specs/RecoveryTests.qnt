@@ -19,7 +19,8 @@ module recoveryFullTests {
     LogTruncateErrors = false,
     SyncMode = "full",
     PassiveBackfillSkips = false,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action checkpointRow =
@@ -74,7 +75,8 @@ module recoveryNormalTests {
     LogTruncateErrors = false,
     SyncMode = "normal",
     PassiveBackfillSkips = true,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action commit(del: bool): bool =
@@ -255,7 +257,8 @@ module recoveryFullReaderTests {
     LogTruncateErrors = false,
     SyncMode = "full",
     PassiveBackfillSkips = false,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action commit(del: bool): bool =
@@ -407,7 +410,8 @@ module recoveryNormalReaderTests {
     LogTruncateErrors = false,
     SyncMode = "normal",
     PassiveBackfillSkips = false,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action commit(del: bool): bool =
@@ -473,7 +477,8 @@ module recoveryFailedTruncate {
     LogTruncateErrors = false,
     SyncMode = Mode,
     PassiveBackfillSkips = false,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action commit = CommitWrite("a", false).then(CommitAppendDone).then(CommitFsync).then(CommitPublish)
@@ -608,7 +613,8 @@ module recoveryTwoKeyRule3 {
     LogTruncateErrors = false,
     SyncMode = Mode,
     PassiveBackfillSkips = false,
-    FixCkCommitSyncsWal = false
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
   action commit(k: str): bool =

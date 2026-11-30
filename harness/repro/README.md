@@ -204,7 +204,6 @@ that returns OK with 0 frames copied (the reader mark sits at `nbackfills`,
 `wal.rs:1209-1230`, `core/mvcc/database/checkpoint.rs:3344-3347`) also leaves
 the WAL unsynced.
 
-
 ```diff
 --- a/core/mvcc/database/checkpoint.rs
 +++ b/core/mvcc/database/checkpoint.rs
@@ -355,3 +354,28 @@ cargo test -p core_tester --test integration_tests mid_publish -- --nocapture
 ```
 
 The test passed in 3 of 3 runs.
+
+## read-only-open-reads-wal.patch
+
+The patch applies to turso main at `4874c76f5`. It adds
+`tests/integration/mvcc/probe_ro.rs` and changes no engine code. It reruns
+the lead A test of `FINDINGS.md` row 13 on a newer engine.
+
+| Test | Expected | Result on 4874c76f5 |
+|---|---|---|
+| `ro_open_after_passive_checkpoint_and_clean_close` | A read-only open after a passive checkpoint and a clean close reads row 7, with the passive flag on or off, and leaves the WAL unchanged | Pass. The WAL holds 12392 bytes |
+| `ro_open_replays_log_above_wal_frames` | The same with an insert of 8 and a delete of 7 after the checkpoint. The read-only open reads `[8]`, and a read-write open after it reads `[8]` | Pass. The log holds 138 bytes |
+
+On this revision, a read-only open reads the committed WAL frames in place
+and replays the log above their `persistent_tx_ts_max`
+(`core/mvcc/database/mod.rs:9252-9260`). On `ae2cb7388` it refused with
+"Cannot reconcile interrupted MVCC checkpoint in read-only mode".
+
+```bash
+git -C <turso> checkout 4874c76f5
+git -C <turso> apply <this repo>/harness/repro/read-only-open-reads-wal.patch
+cd <turso>
+cargo test -p core_tester --test integration_tests probe_ro -- --nocapture --test-threads 1
+```
+
+Both tests passed in 3 of 3 runs.

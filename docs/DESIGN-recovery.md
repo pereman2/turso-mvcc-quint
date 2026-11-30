@@ -626,6 +626,50 @@ quint test RecoveryTests.qnt --main recoveryFullTwoKeyRule3Tests --max-samples 1
 quint test RecoveryTests.qnt --main recoveryNormalTwoKeyRule3Tests --max-samples 1
 ```
 
+## Read-only opens that read the WAL in place
+
+On Turso main `4874c76f5`, a read-only open with committed WAL frames no
+longer refuses. Unless the log header is invalid, it returns before the
+header cases and reads the WAL frames in place, as WAL mode does
+(`core/mvcc/database/mod.rs:9252-9260`). The pager then sees the rows and
+the `persistent_tx_ts_max` that a finished checkpoint would leave in the DB
+file, so log replay uses the same boundary. An invalid header still fails
+closed (case 3). On `ae2cb7388` the same open refused with "Cannot
+reconcile interrupted MVCC checkpoint in read-only mode" (`leadA`,
+`FINDINGS.md` row 13).
+
+`ReadOnlyReadsWal` models the new behavior. It drops the `readonly`
+refusal and the flag-off `NoLog` refusal for read-only opens. The rows of
+the open are the same as for a read-write open of the same files. Every
+earlier profile keeps it off, so `leadA`, `normalReadOnlyOpen` and
+`normalReadOnlyOpenWithWal` still describe the older engine.
+
+| Module | Result | States |
+|---|---|---:|
+| `leadAFixed` | No error on `TypeOK RecoveryCorrect OpenSucceeds` | 3,774 |
+| `reachReadOnlyWalOpenReplays` | `NeverReadOnlyWalOpenReplays` fails as expected: a read-only open of WAL frames also replays a log record above them | 1,049 |
+| `fullReadOnlyReadsWal` | No error on `TypeOK RecoveryCorrect OpenSucceeds` | 294,778 |
+| `normalReadOnlyReadsWal` | No error on `TypeOK RunCorrect NormalPrefix OpenSucceeds` | 559,716 |
+| `reachReadOnlyWalOpenNormal` | `NeverReadOnlyWalOpen` fails as expected | 292 |
+
+The two profiles use the `normalReadOnlyOpen` bounds with PR #9770 on:
+one key, `MaxTs = 3`, two checkpoints of any kind, one crash at any step,
+one failure, and skipped passive backfills. So under NORMAL a read-only
+open after a power loss also gives a commit point at or above the
+durability floor.
+
+The Rust tests in `harness/repro/read-only-open-reads-wal.patch` pass 3 of
+3 runs on `4874c76f5`: the lead A test with the passive flag on and off, and
+a test where the read-only open must replay an insert and a delete from the
+log above the WAL frames. The WAL size does not change.
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="leadA leadAFixed reachReadOnlyWalOpenReplays \
+  normalReadOnlyOpen normalReadOnlyOpenWithWal fullReadOnlyReadsWal \
+  normalReadOnlyReadsWal reachReadOnlyWalOpenNormal"
+```
+
 ## What the model leaves out
 
 - Multiple readers, reader upgrades, preparing dependencies, writer pins,

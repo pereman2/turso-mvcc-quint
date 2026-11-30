@@ -1,0 +1,101 @@
+diff --git a/tests/integration/mvcc/mod.rs b/tests/integration/mvcc/mod.rs
+index 9461ec4..91d4d30 100644
+--- a/tests/integration/mvcc/mod.rs
++++ b/tests/integration/mvcc/mod.rs
+@@ -2169,3 +2169,4 @@ fn test_mvcc_open_tolerates_null_sqlite_sequence_name() -> anyhow::Result<()> {
+     assert_eq!(rows, vec![(6,)]);
+     Ok(())
+ }
++mod probe_ro;
+diff --git a/tests/integration/mvcc/probe_ro.rs b/tests/integration/mvcc/probe_ro.rs
+new file mode 100644
+index 0000000..d327ff0
+--- /dev/null
++++ b/tests/integration/mvcc/probe_ro.rs
+@@ -0,0 +1,86 @@
++use super::checkpoint::get_rows;
++use std::sync::Arc;
++use turso_core::io::PlatformIO;
++use turso_core::{ConnectOpts, Database, DatabaseOpts, OpenFlags, SessionRole};
++use turso_sqlite::SqliteDialect;
++
++fn open(path: &str, flags: OpenFlags, passive: bool) -> turso_core::Result<Arc<Database>> {
++    Database::open_file_with_flags(
++        Arc::new(PlatformIO::new().unwrap()),
++        path,
++        flags,
++        DatabaseOpts::new().with_experimental_mvcc_passive_checkpoint(passive),
++        None,
++        Arc::new(SqliteDialect),
++    )
++}
++
++fn wal_len(path: &str) -> u64 {
++    std::fs::metadata(format!("{path}-wal")).map(|m| m.len()).unwrap_or(0)
++}
++
++fn ids(path: &str, passive: bool) -> Vec<i64> {
++    let db = open(path, OpenFlags::default() | OpenFlags::ReadOnly, passive)
++        .expect("read-only open of a cleanly closed passive database");
++    let conn = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++    get_rows(&conn, "SELECT id FROM t ORDER BY id")
++        .iter()
++        .map(|r| r[0].as_int().unwrap())
++        .collect()
++}
++
++// Lead A (FINDINGS row 13): WAL frames after a passive checkpoint and a clean close.
++#[test]
++fn ro_open_after_passive_checkpoint_and_clean_close() {
++    for read_flag in [true, false] {
++        let dir = tempfile::TempDir::new().unwrap();
++        let path = dir.path().join("ro_passive.db");
++        let path = path.to_str().unwrap();
++        {
++            let db = open(path, OpenFlags::default(), true).unwrap();
++            let conn = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++            conn.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
++            conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY)").unwrap();
++            conn.execute("INSERT INTO t VALUES (7)").unwrap();
++            conn.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
++            conn.close().unwrap();
++        }
++        let wal = wal_len(path);
++        println!("flag={read_flag} wal bytes after close: {wal}");
++        assert!(wal > 0, "the passive checkpoint should leave WAL frames");
++        assert_eq!(ids(path, read_flag), vec![7]);
++        assert_eq!(wal_len(path), wal, "a read-only open must not change the WAL");
++    }
++}
++
++// The same, with a commit after the checkpoint. It is only in the logical log, above the
++// persistent_tx_ts_max of the WAL frame, so the read-only open must replay it.
++#[test]
++fn ro_open_replays_log_above_wal_frames() {
++    let dir = tempfile::TempDir::new().unwrap();
++    let path = dir.path().join("ro_passive_log.db");
++    let path = path.to_str().unwrap();
++    {
++        let db = open(path, OpenFlags::default(), true).unwrap();
++        let conn = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++        conn.execute("PRAGMA journal_mode = 'mvcc'").unwrap();
++        conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY)").unwrap();
++        conn.execute("INSERT INTO t VALUES (7)").unwrap();
++        conn.execute("PRAGMA wal_checkpoint(PASSIVE)").unwrap();
++        conn.execute("INSERT INTO t VALUES (8)").unwrap();
++        conn.execute("DELETE FROM t WHERE id = 7").unwrap();
++        conn.close().unwrap();
++    }
++    let log = std::fs::metadata(format!("{path}-log")).map(|m| m.len()).unwrap_or(0);
++    println!("wal bytes {} log bytes {log}", wal_len(path));
++    assert!(wal_len(path) > 0);
++    assert_eq!(ids(path, true), vec![8]);
++    // A read-write open after the read-only one gives the same rows.
++    let db = open(path, OpenFlags::default(), true).unwrap();
++    let conn = db.connect(ConnectOpts::new(SessionRole::Superuser)).unwrap();
++    let rows: Vec<i64> = get_rows(&conn, "SELECT id FROM t ORDER BY id")
++        .iter()
++        .map(|r| r[0].as_int().unwrap())
++        .collect();
++    assert_eq!(rows, vec![8]);
++}

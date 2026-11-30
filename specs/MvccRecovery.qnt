@@ -121,6 +121,10 @@ module MvccRecovery {
   const FixCkCommitSyncsWal: bool // The checkpoint pager commit fsyncs the WAL
                                  // also under NORMAL (pager.rs:4776 today
                                  // fsyncs only under FULL).
+  const ReadOnlyReadsWal: bool   // A read-only open reads committed WAL frames in
+                                 // place instead of refusing them (Turso main
+                                 // 4874c76f5, mod.rs:9252-9260). false: the
+                                 // refusal of ae2cb7388 (leadA).
   const FixStampBelowBoundary: bool // A checkpoint stamps every version whose
                                  // last event is at or below the published
                                  // boundary, not only its write set.
@@ -258,14 +262,16 @@ module MvccRecovery {
   // The startup decision and the state that an uninterrupted recovery
   // rebuilds from these files. `ignoreRefusals` gives the rows that the
   // files hold.
-  pure def rebuild(f: bool, ro: bool, fix: bool, oneTs: bool, ignoreRefusals: bool,
+  pure def rebuild(f: bool, ro: bool, roReadsWal: bool, fix: bool, oneTs: bool, ignoreRefusals: bool,
                    ks: Set[str], wl: List[WalFrame], hd: str, frames: List[LogFrame],
                    db0: str -> int, meta0: int): Rebuild =
     val walHas = wl.length() > 0
     val why =
-      if (walHas and ro) "readonly"
+      if (walHas and ro and not(roReadsWal)) "readonly"
       else if (walHas and hd == "Invalid") "case3"
-      else if (walHas and hd == "None" and not(f or fix)) "case2"
+      // A read-only open that reads the WAL in place returns before the
+      // header cases, except for an invalid header.
+      else if (walHas and hd == "None" and not(f or fix) and not(ro and roReadsWal)) "case2"
       else if (not(walHas) and hd == "Invalid") "case5"
       else ""
     val db1 = if (walHas) applyFrames(db0, wl) else db0
@@ -341,13 +347,13 @@ module MvccRecovery {
     Keys.mapBy(k => readAt(store.get(k), readerBtree.get(k), reader.snapshot.ts))
 
   def openOutcome(f: bool, ro: bool): Rebuild =
-    rebuild(f, ro, Fix9770, RecoveryOneTs, false, Keys, fs.wal, lg.hdisk, lg.disk,
+    rebuild(f, ro, ReadOnlyReadsWal, Fix9770, RecoveryOneTs, false, Keys, fs.wal, lg.hdisk, lg.disk,
             fs.dbDisk, fs.metaDisk)
 
   // The files hold every committed row: a rebuild that ignores refusals
   // gives the committed rows.
   val dataIntact: bool =
-    rebuildReads(rebuild(true, false, true, false, true, Keys, fs.wal, lg.hdisk, lg.disk,
+    rebuildReads(rebuild(true, false, false, true, false, true, Keys, fs.wal, lg.hdisk, lg.disk,
                          fs.dbDisk, fs.metaDisk), Keys) == truth
 
   // Commits wait for the blocking lock while a blocking checkpoint runs.
@@ -1222,6 +1228,15 @@ module MvccRecovery {
   val NeverTruncFlagDone: bool = not(seen.contains("TruncFlagDone"))
   // A crash after the recovery header write and before the WAL truncate.
   val NeverCrashInRecovery: bool = not(seen.contains("CrashInRecovery"))
+  // A read-only open of files with WAL frames gives the committed rows. The
+  // second check also needs a log record above the WAL boundary.
+  def readOnlyWalOpen(replays: bool): bool =
+    mode == "down" and fs.wal.length() > 0 and dataIntact and OpenReadOnly.contains(true)
+      and OpenFlags.exists(f =>
+        val rb = openOutcome(f, true)
+        rb.ok and rebuildReads(rb, Keys) == truth and (not(replays) or rb.replayMax > rb.meta))
+  val NeverReadOnlyWalOpen: bool = not(readOnlyWalOpen(false))
+  val NeverReadOnlyWalOpenReplays: bool = not(readOnlyWalOpen(true))
   // A crash at one recovery step, then an open that finishes with the
   // committed rows. One check for each step of the open, in code order.
   val NeverReopenAfterBackfill: bool = not(seen.contains("ReopenAfterBackfill"))
