@@ -5845,3 +5845,62 @@ module reachGcWithPinnedRootGuard {
     FixPermanentLogId = false
   ).* from "./MvccPassiveSchema"
 }
+
+// Not model checked (make skips mbt modules): the gap 21 traces for replay.
+// gcSampleUpdatesRootGuard without a checkpoint on a reader's connection,
+// which the schema driver refuses.
+// Invariants: TypeOK
+module mbtUpdates {
+  import MvccPassiveSchema(
+    Objs = Set("t1"),
+    Pages = Set(2, 3),
+    Readers = Set("r1"),
+    MaxTs = 5,
+    FixPublishFailedCommit = false,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Indexes = Set(),
+    RowidCache = "off",
+    IdxTable = "t1",
+    Alters = false,
+    CatalogReads = false,
+    SyncObjectMap = false,
+    Mode = "passive",
+    TrackMidPublish = false,
+    CheckpointOwnerReaders = false,
+    GcSamplesFirst = true,
+    RowUpdates = true,
+    GuardMatCheck = true,
+    GuardCoversBegin = true,
+    GuardCoversEnd = true,
+    GuardRetireOnDestroy = true,
+    GuardBindingGcLwm = true,
+    GuardAllocRetiresStale = true,
+    GuardOpenFallback = true,
+    GuardBusyOnUnpublished = true,
+    GuardGenerationGate = true,
+    GuardCookieCheck = true,
+    GuardPatchKeepsEnd = true,
+    GuardEndedCreated = true,
+    GuardFreedOnly = true,
+    GuardRefreshRoot = true,
+    GuardCatalogGcFloor = true,
+    GuardCatalogGcLwm = true,
+    GuardFrozenMark = true,
+    GuardRootGcProtected = true,
+    GuardRowGcLwm = true,
+    GuardRowGcFloor = true,
+    GuardGcRechecksIdleLwm = true,
+    FixDisjointIds = true,
+    FixPersistIds = true,
+    FixHeaderCookieMax = true,
+    FixInnerTxChecks = true,
+    FixDdlRebases = true,
+    FixAlterPatch = true,
+    FixAlterRecovery = true,
+    FixRefuseCheckpointOwner = true,
+    FixPermanentLogId = false
+  ).* from "./MvccPassiveSchema"
+}

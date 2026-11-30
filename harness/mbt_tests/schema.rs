@@ -62,10 +62,12 @@ impl Driver for SchemaDriver {
             "DdlPrepare" => self.ddl_prepare()?,
             "DdlFinish" => self.ddl_finish(step)?,
             "WriteRow" => self.write_row(step)?,
+            "UpdateRow" => self.update_row(step),
             "RowAlloc" => self.row_alloc(step)?,
             "RowCommit" => self.row_end(step, "COMMIT"),
             "RowAbort" => self.row_end(step, "ROLLBACK"),
-            "ReaderPrepare" | "ReaderOpen" | "ReaderRead" => {}
+            "ReaderPrepare" | "ReaderOpen" => {}
+            "ReaderRead" => self.reader_read(step)?,
             "ReaderPin" => self.reader_pin(step),
             "ReaderBegin" => self.reader_begin(step)?,
             "ReaderReadCatalog" => self.reader_read_catalog(step)?,
@@ -105,6 +107,7 @@ impl Driver for SchemaDriver {
         }
         self.check_cookie()?;
         self.check_catalog_chains(step)?;
+        self.check_row_chains(step)?;
         self.check_root_columns(index, step)?;
         self.check_recovery(step)
     }
@@ -258,6 +261,51 @@ impl SchemaDriver {
         Ok(())
     }
 
+    /// ReadsCorrect on the engine: the reader's SELECT of the row returns the
+    /// spec oracle at its begin. Only traces with row updates (`ins.u`) check
+    /// it, and only for a table that exists at the begin: the older traces
+    /// replay as before.
+    fn reader_read(&mut self, step: &Step) -> StepOutcome {
+        let name = step.pick("r").str();
+        let rd = step.var("rd").get_str(name);
+        let (table, begin) = (rd.field("o").str(), rd.field("b").int());
+        let ins = step.var("ins").get_str(table);
+        let Itf::Rec(fields) = ins else {
+            return Ok(());
+        };
+        let Some(u) = fields.get("u").map(|u| u.int()) else {
+            return Ok(());
+        };
+        let cat = step.var("cat").get_str(table);
+        let (c, d) = (cat.field("c").int(), cat.field("d").int());
+        if !(c != 0 && c < begin && d >= begin) {
+            return Ok(());
+        }
+        let ts = ins.field("ts").int();
+        let want = if u != 0 && u < begin {
+            Some(u)
+        } else if ts != 0 && ts < begin {
+            Some(ts)
+        } else {
+            None
+        };
+        let Some((conn, Reader::Active)) = self.readers.get(name) else {
+            return Ok(());
+        };
+        let rows = match query_rows(conn, &format!("SELECT v FROM {table} WHERE k = 1")) {
+            Ok(rows) => rows,
+            Err(err) => return refuse(format!("reader {name} cannot read {table}: {err}")),
+        };
+        let got = rows.first().map(|row| row[0].as_int().unwrap());
+        if got != want {
+            return fail(
+                Failure::WrongRead,
+                format!("reader {name} at begin {begin} read {got:?} in {table}, spec oracle {want:?}"),
+            );
+        }
+        Ok(())
+    }
+
     /// CatalogReadsCorrect: the reader's scan of sqlite_schema returns each
     /// spec table that exists at its begin once, and no other spec table.
     fn reader_read_catalog(&mut self, step: &Step) -> StepOutcome {
@@ -305,6 +353,7 @@ impl SchemaDriver {
         self.gc_chain(
             table,
             RowID::new(SQLITE_SCHEMA_MVCC_TABLE_ID, RowKey::Int(rowid)),
+            0,
         )
     }
 
@@ -358,6 +407,56 @@ impl SchemaDriver {
         Ok(())
     }
 
+    /// With row updates (gap 21), the version chain of the row of each table
+    /// has as many versions as the spec chain after every step. This covers
+    /// the row GC at the end of a checkpoint pass. Traces without an update
+    /// are not checked: the spec runs that GC only with RowUpdates. The
+    /// refusals are the ones of `check_catalog_chains`.
+    fn check_row_chains(&self, step: &Step) -> StepOutcome {
+        let updated = step.var("ins").entries().iter().any(|(_, ins)| match ins {
+            Itf::Rec(fields) => fields.get("u").is_some_and(|u| u.int() != 0),
+            _ => false,
+        });
+        if !updated {
+            return Ok(());
+        }
+        let wal_len = step.var("wal").items().len() as i64;
+        let pinned_below = step
+            .var("rd")
+            .entries()
+            .iter()
+            .any(|(_, r)| r.field("pc").str() == "pinned" && r.field("mark").int() < wal_len);
+        for (table, table_id) in &self.table_ids {
+            let row_id = RowID::new(*table_id, RowKey::Int(1));
+            let engine = self
+                .ck
+                .mv
+                .rows
+                .get(&row_id)
+                .map_or(0, |entry| entry.value().read().len());
+            let spec = spec_chain_len(step, table);
+            if engine == spec {
+                continue;
+            }
+            if pinned_below {
+                return refuse("GC ran while a reader pinned a mark but did not begin");
+            }
+            if step.var("nBackfill").int() < wal_len {
+                return refuse("the spec backfill stopped before the last frame");
+            }
+            let kind = if engine > spec {
+                Failure::GcKept
+            } else {
+                Failure::Chain
+            };
+            return fail(
+                kind,
+                format!("row of {table}: engine chain has {engine} versions, spec chain {spec}"),
+            );
+        }
+        Ok(())
+    }
+
     /// The same pass over the one row (key 1) of a table.
     fn gc_row(&mut self, step: &Step) -> StepOutcome {
         let table = step.pick("o").str();
@@ -367,37 +466,56 @@ impl SchemaDriver {
         if mv.rootpage_gc_protected(&table_id, floor) {
             return refuse("rootpage_gc_protected keeps the row of a table");
         }
-        self.gc_chain(table, RowID::new(table_id, RowKey::Int(1)))
+        let want = spec_chain_len(step, table);
+        self.gc_chain(table, RowID::new(table_id, RowKey::Int(1)), want)
     }
 
-    fn gc_chain(&mut self, table: &str, row_id: RowID) -> StepOutcome {
+    fn gc_chain(&mut self, table: &str, row_id: RowID, want: usize) -> StepOutcome {
         let mv = &self.ck.mv;
         let lwm = mv.sample_gc_lwm();
         let floor = mv.compute_min_reader_mark().min(*mv.backfill_floor.read());
-        self.gc_chain_with(table, row_id, lwm, floor)
+        self.gc_chain_with(table, row_id, lwm, floor, want)
     }
 
+    /// One gc_chain_now call. `want` is the number of versions that the spec
+    /// chain keeps after the step: 0 for a sqlite_schema chain and for a row
+    /// that is never updated. With row updates, Rule 2 can keep the current
+    /// version. The spec runs no row GC at the end of a checkpoint pass, and
+    /// the engine does (gap 21), so a chain that is already shorter than the
+    /// spec chain before this call is refused.
     fn gc_chain_with(
         &mut self,
         table: &str,
         row_id: RowID,
         lwm: u64,
         floor: WalPos,
+        want: usize,
     ) -> StepOutcome {
         let mv = &self.ck.mv;
         let ckpt_max = mv.durable_txid_max.load(Ordering::SeqCst);
         if let Some(entry) = mv.rows.get(&row_id) {
             let mut versions = entry.value().write();
+            if versions.len() < want {
+                return refuse("the GC at the end of a pass dropped row versions that the spec keeps");
+            }
             mv.gc_chain_now(&mut versions, lwm, ckpt_max, floor, true);
-            if !versions.is_empty() {
+            if versions.len() != want {
+                let kind = if versions.len() > want {
+                    Failure::GcKept
+                } else {
+                    Failure::Chain
+                };
                 return fail(
-                    Failure::GcKept,
+                    kind,
                     format!(
-                        "GC kept {row_id:?} of {table}: {:?}, lwm {lwm}, floor {floor:?}, ckpt_max {ckpt_max}",
+                        "GC left {} versions of {row_id:?} of {table}, the spec keeps {want}: {:?}, lwm {lwm}, floor {floor:?}, ckpt_max {ckpt_max}",
+                        versions.len(),
                         &*versions
                     ),
                 );
             }
+        } else if want != 0 {
+            return refuse("the GC at the end of a pass dropped row versions that the spec keeps");
         }
         Ok(())
     }
@@ -426,7 +544,8 @@ impl SchemaDriver {
             }
             RowID::new(table_id, RowKey::Int(1))
         };
-        self.gc_chain_with(table, row_id, lwm, floor)
+        let want = if catalog { 0 } else { spec_chain_len(step, table) };
+        self.gc_chain_with(table, row_id, lwm, floor, want)
     }
 
     /// The writer begins a transaction, inserts a row with no rowid, and
@@ -462,6 +581,15 @@ impl SchemaDriver {
         self.row_writers[writer]
             .execute(sql)
             .unwrap_or_else(|err| panic!("{writer}: {sql} failed: {err}"));
+    }
+
+    /// UpdateRow: an autocommit UPDATE gives the row the spec value `ins.u`.
+    fn update_row(&mut self, step: &Step) {
+        let table = step.pick("o").str();
+        let u = step.var("ins").get_str(table).field("u").int();
+        self.writer
+            .execute(format!("UPDATE {table} SET v = {u} WHERE k = 1"))
+            .unwrap_or_else(|err| panic!("UPDATE {table} failed: {err}"));
     }
 
     fn write_row(&mut self, step: &Step) -> StepOutcome {
@@ -691,7 +819,13 @@ impl SchemaDriver {
             let table = table.str();
             if logged(table, "create") && !logged(table, "drop") {
                 let ts = ins.field("ts").int();
-                want.insert(table.to_string(), (ts != 0).then_some(ts));
+                // With row updates the row holds the update value.
+                let u = match ins {
+                    Itf::Rec(fields) => fields.get("u").map_or(0, |u| u.int()),
+                    _ => 0,
+                };
+                let value = if u != 0 { u } else { ts };
+                want.insert(table.to_string(), (value != 0).then_some(value));
             }
         }
         let tables: Vec<String> = step
@@ -714,6 +848,12 @@ impl SchemaDriver {
         }
         Ok(())
     }
+}
+
+/// The number of versions in the spec chain of the row of `table` after the
+/// step.
+fn spec_chain_len(step: &Step, table: &str) -> usize {
+    step.var("chain").get_str(table).items().len()
 }
 
 /// The spec tables in `tables` that exist, each with the value of its row.
@@ -915,6 +1055,22 @@ const ROWID_TRACES: [(&str, &str); 2] = [
 #[test]
 fn rowid_cache_traces_conform() {
     for (name, trace) in ROWID_TRACES {
+        let replayed = replay(name, trace, Expect::Conforms, &mut SchemaDriver::new());
+        assert_eq!(replayed, Replay::Done, "{name} was refused");
+    }
+}
+
+/// Gap 21 traces of `mbtUpdates`: a row update, GC with the sampled values,
+/// and the row GC at the end of a checkpoint pass. The driver compares the
+/// version count of each row chain with the spec after every step.
+const UPDATE_GC_TRACES: &[(&str, &str)] = &[(
+    "MvccPassiveSchema-reachCkGcEnded",
+    include_str!("traces/MvccPassiveSchema-reachCkGcEnded.itf.json"),
+)];
+
+#[test]
+fn update_gc_traces_conform() {
+    for (name, trace) in UPDATE_GC_TRACES {
         let replayed = replay(name, trace, Expect::Conforms, &mut SchemaDriver::new());
         assert_eq!(replayed, Replay::Done, "{name} was refused");
     }
