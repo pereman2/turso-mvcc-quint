@@ -1,0 +1,280 @@
+diff --git a/core/mvcc/database/checkpoint.rs b/core/mvcc/database/checkpoint.rs
+index b3b4a2cb..6c0ba661 100644
+--- a/core/mvcc/database/checkpoint.rs
++++ b/core/mvcc/database/checkpoint.rs
+@@ -242,6 +242,14 @@ pub enum CheckpointYieldPoint {
+     BeforePagerCommit,
+     BeforePublishWindow,
+     BeforeCollectTableRows,
++    /// Probe only (never yields): inside the publish window, after the root map ops,
++    /// the visible marks and durable_txid_max.
++    PublishAfterRoots,
++    /// Probe only: after the staged page 1 header replaced the global header.
++    PublishAfterHeader,
++    /// Probe only: after Database::schema took the new roots, before the schema
++    /// generation bump.
++    PublishBeforeGeneration,
+ }
+ 
+ #[cfg(any(test, injected_yields))]
+@@ -516,6 +524,19 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> ProvidesYieldContext
+     }
+ }
+ 
++#[cfg(any(test, injected_yields))]
++impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock, A> {
++    /// Calls the yield injector at a point inside the publish window and ignores the
++    /// answer: the publish cannot stop there. A test injector uses the call to run other
++    /// connections between two parts of the publish.
++    fn probe_publish_point(&self, point: CheckpointYieldPoint) {
++        let ctx = self.yield_context();
++        if let Some(injector) = ctx.injector.as_ref() {
++            let _ = injector.should_yield(ctx.instance_id, ctx.selection_key, point.point());
++        }
++    }
++}
++
+ /// A table or index whose B-tree this checkpoint created.
+ struct CreatedBtree {
+     table_id: MVTableId,
+@@ -2067,6 +2088,8 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock,
+                 .insert(self.database_id, schema);
+         }
+         self.connection.bump_prepare_context_generation();
++        #[cfg(any(test, injected_yields))]
++        self.probe_publish_point(CheckpointYieldPoint::PublishBeforeGeneration);
+         self.mvstore.bump_schema_generation();
+         Ok(())
+     }
+@@ -2111,6 +2134,8 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock,
+         self.mvstore
+             .durable_txid_max
+             .store(self.durable_txid_max_new, Ordering::SeqCst);
++        #[cfg(any(test, injected_yields))]
++        self.probe_publish_point(CheckpointYieldPoint::PublishAfterRoots);
+         self.state = CheckpointState::CheckpointWal;
+         self.lock_states.pager_read_tx = false;
+         self.lock_states.pager_write_tx = false;
+@@ -2120,6 +2145,8 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> CheckpointStateMachine<Clock,
+             )
+         })?;
+         self.mvstore.global_header.write().replace(header);
++        #[cfg(any(test, injected_yields))]
++        self.probe_publish_point(CheckpointYieldPoint::PublishAfterHeader);
+         crate::without_allocation_faults!(self
+             .publish_checkpointed_schema_roots()
+             .expect(crate::alloc::ALLOC_ERR_MSG));
+diff --git a/tests/integration/mvcc/mid_publish.rs b/tests/integration/mvcc/mid_publish.rs
+new file mode 100644
+index 00000000..8a1d91c8
+--- /dev/null
++++ b/tests/integration/mvcc/mid_publish.rs
+@@ -0,0 +1,196 @@
++//! Readers between the parts of a mode T publish.
++//!
++//! With the passive flag on, `PRAGMA wal_checkpoint(TRUNCATE)` publishes its roots with
++//! `apply_checkpoint_publish_window` and no clock lock, and `begin_tx` does not take
++//! `blocking_checkpoint_lock` with the passive flag. So another connection can prepare,
++//! begin, open and read between the root map ops, the header, the shared schema and the
++//! schema generation. The probe points `PublishAfterRoots`, `PublishAfterHeader` and
++//! `PublishBeforeGeneration` call the yield injector there, and the injector below runs a
++//! reader on another connection at that moment. This is gap 3 of MODEL-GAPS.md in
++//! turso-mvcc-quint (spec MvccPassiveSchema, witnesses reach*Mid*).
++
++use super::test_db::MvccTestDbNoConn;
++use std::sync::{Arc, Mutex};
++use turso_core::mvcc::database::checkpoint::CheckpointYieldPoint;
++use turso_core::mvcc::yield_hooks::YieldPointMarker;
++use turso_core::mvcc::yield_points::{YieldInjector, YieldPoint};
++use turso_core::{CheckpointMode, Connection, Statement, StatementStatusCounter, Value};
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum Step {
++    /// Prepare and run a new statement at the point.
++    Fresh,
++    /// Run, at the point, a statement that was prepared before the checkpoint.
++    Stale,
++    /// Prepare at the point, run after the checkpoint returns.
++    PrepareOnly,
++}
++
++struct Held(Option<Statement>);
++// The test runs on one thread. The injector must be Send + Sync.
++unsafe impl Send for Held {}
++unsafe impl Sync for Held {}
++
++struct MidPublishReader {
++    at: YieldPoint,
++    step: Step,
++    reader: Arc<Connection>,
++    sql: &'static str,
++    held: Mutex<Held>,
++    result: Mutex<Option<Got>>,
++    fired: Mutex<bool>,
++}
++
++impl std::fmt::Debug for MidPublishReader {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("MidPublishReader")
++            .field("step", &self.step)
++            .finish()
++    }
++}
++
++/// The sorted rows and the number of times the statement was prepared again.
++type Got = Result<(Vec<i64>, u64), String>;
++
++fn run(stmt: &mut Statement) -> Got {
++    let mut rows = Vec::new();
++    stmt.run_with_row_callback(|row| {
++        let v = row.get_values().next().and_then(Value::as_int);
++        rows.push(v.unwrap_or(i64::MIN));
++        Ok(())
++    })
++    .map_err(|e| format!("{e:?}"))?;
++    rows.sort();
++    Ok((rows, stmt.stmt_status(StatementStatusCounter::Reprepare)))
++}
++
++impl YieldInjector for MidPublishReader {
++    fn should_yield(&self, _instance_id: u64, _selection_key: u64, point: YieldPoint) -> bool {
++        if point != self.at {
++            return false;
++        }
++        *self.fired.lock().unwrap() = true;
++        match self.step {
++            Step::Fresh => {
++                let r = self
++                    .reader
++                    .prepare(self.sql)
++                    .map_err(|e| format!("prepare: {e:?}"))
++                    .and_then(|mut s| run(&mut s));
++                *self.result.lock().unwrap() = Some(r);
++            }
++            Step::Stale => {
++                let mut held = self.held.lock().unwrap();
++                let stmt = held
++                    .0
++                    .as_mut()
++                    .expect("statement prepared before the checkpoint");
++                *self.result.lock().unwrap() = Some(run(stmt));
++                held.0 = None;
++            }
++            Step::PrepareOnly => match self.reader.prepare(self.sql) {
++                Ok(s) => self.held.lock().unwrap().0 = Some(s),
++                Err(e) => *self.result.lock().unwrap() = Some(Err(format!("prepare: {e:?}"))),
++            },
++        }
++        false
++    }
++}
++
++fn rows(conn: &Arc<Connection>, sql: &str) -> Vec<i64> {
++    let mut s = conn.prepare(sql).unwrap();
++    run(&mut s).unwrap().0
++}
++
++/// One run: table `a` has a root page from an earlier checkpoint, table `t` was created
++/// after it and gets its root page in this TRUNCATE pass. A reader reads one of them at
++/// one probe point. Returns the result the reader got.
++fn one_run(at: CheckpointYieldPoint, step: Step, sql: &'static str) -> (Got, Vec<i64>) {
++    let db = MvccTestDbNoConn::new_with_random_db_passive();
++    let conn = db.connect();
++    conn.execute("PRAGMA mvcc_checkpoint_threshold = -1")
++        .unwrap();
++    conn.execute("CREATE TABLE a(v INTEGER)").unwrap();
++    conn.execute("INSERT INTO a VALUES (1)").unwrap();
++    conn.checkpoint(CheckpointMode::Truncate {
++        upper_bound_inclusive: None,
++    })
++    .unwrap();
++    conn.execute("CREATE TABLE t(v INTEGER)").unwrap();
++    conn.execute("INSERT INTO t VALUES (10), (20)").unwrap();
++    conn.execute("INSERT INTO a VALUES (2)").unwrap();
++
++    let reader = db.connect();
++    let held = if step == Step::Stale {
++        Some(reader.prepare(sql).unwrap())
++    } else {
++        None
++    };
++    let inj = Arc::new(MidPublishReader {
++        at: at.point(),
++        step,
++        reader: reader.clone(),
++        sql,
++        held: Mutex::new(Held(held)),
++        result: Mutex::new(None),
++        fired: Mutex::new(false),
++    });
++    conn.set_yield_injector(Some(inj.clone()));
++    let ck = conn.checkpoint(CheckpointMode::Truncate {
++        upper_bound_inclusive: None,
++    });
++    conn.set_yield_injector(None);
++    assert!(
++        ck.is_ok(),
++        "{at:?} {step:?}: TRUNCATE checkpoint failed: {ck:?}"
++    );
++    assert!(
++        *inj.fired.lock().unwrap(),
++        "{at:?} {step:?}: the probe point did not run"
++    );
++
++    let result = if step == Step::PrepareOnly {
++        let mut held = inj.held.lock().unwrap();
++        match held.0.as_mut() {
++            Some(s) => run(s),
++            None => inj.result.lock().unwrap().clone().unwrap(),
++        }
++    } else {
++        inj.result.lock().unwrap().clone().unwrap()
++    };
++    // A new statement after the pass reads the same rows.
++    let after = rows(&reader, sql);
++    (result, after)
++}
++
++#[test]
++fn readers_between_mode_t_publish_steps_read_their_snapshot() {
++    let points = [
++        CheckpointYieldPoint::PublishAfterRoots,
++        CheckpointYieldPoint::PublishAfterHeader,
++        CheckpointYieldPoint::PublishBeforeGeneration,
++    ];
++    let cases: [(&'static str, Vec<i64>); 2] = [
++        ("SELECT v FROM t", vec![10, 20]),
++        ("SELECT v FROM a", vec![1, 2]),
++    ];
++    let mut failures = Vec::new();
++    for at in points {
++        for step in [Step::Fresh, Step::Stale, Step::PrepareOnly] {
++            for (sql, want) in &cases {
++                let (got, after) = one_run(at, step, sql);
++                eprintln!("{at:?} {step:?} {sql}: {got:?} (after: {after:?})");
++                if got.as_ref().map(|g| &g.0) != Ok(want) || &after != want {
++                    failures.push(format!(
++                        "{at:?} {step:?} {sql}: got {got:?}, after {after:?}, want {want:?}"
++                    ));
++                }
++            }
++        }
++    }
++    assert!(
++        failures.is_empty(),
++        "wrong reads between publish steps:\n{}",
++        failures.join("\n")
++    );
++}
+diff --git a/tests/integration/mvcc/mod.rs b/tests/integration/mvcc/mod.rs
+index 9461ec4c..f944e1d2 100644
+--- a/tests/integration/mvcc/mod.rs
++++ b/tests/integration/mvcc/mod.rs
+@@ -7,6 +7,7 @@ mod database;
+ mod group_commit;
+ mod hermitage;
+ mod logical_log;
++mod mid_publish;
+ mod persistence;
+ mod store;
+ mod test_db;

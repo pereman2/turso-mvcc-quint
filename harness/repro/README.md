@@ -306,3 +306,52 @@ cargo test --locked -p core_tester --test integration_tests truncate_busy_recove
 ```
 
 All four tests passed on macOS.
+
+## mode-t-mid-publish-readers.patch
+
+The patch applies to turso main at `4874c76f5`. It checks gap 3 of
+`docs/MODEL-GAPS.md`: readers that run between the parts of a mode T publish.
+With the passive flag on, `PRAGMA wal_checkpoint(TRUNCATE)` calls
+`apply_checkpoint_publish_window` with no clock lock
+(`core/mvcc/database/checkpoint.rs:3245-3256`), and `begin_tx` does not take
+`blocking_checkpoint_lock` with the flag on (`core/mvcc/database/mod.rs:6750`).
+
+The patch adds three probe points to `CheckpointYieldPoint`:
+`PublishAfterRoots` (after the root map ops, the visible marks and
+`durable_txid_max`), `PublishAfterHeader` (after the global header) and
+`PublishBeforeGeneration` (after `Database::schema` took the new roots, before
+`bump_schema_generation`). They exist only with `injected_yields`. They call
+the yield injector and ignore its answer, so the publish never stops there.
+The test `readers_between_mode_t_publish_steps_read_their_snapshot` in
+`tests/integration/mvcc/mid_publish.rs` gives the checkpoint connection an
+injector that runs a reader on another connection at one probe point.
+
+Table `a` has a root page from an earlier pass and a new row. Table `t` was
+created after that pass, so this pass gives it its root page. At each probe
+point the reader reads one table in one of three ways: it prepares and runs a
+new statement, it runs a statement that it prepared before the checkpoint
+(negative root for `t`), or it prepares there and runs after the checkpoint.
+
+| Probe point | New statement | Prepared before | Prepared there, run after |
+|---|---|---|---|
+| `PublishAfterRoots` | Right rows, no reprepare | Right rows, no reprepare | Right rows, 1 reprepare |
+| `PublishAfterHeader` | Right rows, no reprepare | Right rows, no reprepare | Right rows, 1 reprepare |
+| `PublishBeforeGeneration` | Right rows, 1 reprepare | Right rows, 1 reprepare | Right rows, 1 reprepare |
+
+All 18 reads return the right rows, so the engine shows no bug here. The cost
+of the missing clock lock is a reprepare, as the model predicts
+(`reachSchemaUpdatedGenCurrent`). At `PublishBeforeGeneration` the reprepare
+comes from a check that the model does not have:
+`mvcc_begin_schema_generation` returns `SchemaUpdated` when
+`Database::schema` changed while its version stayed the same
+(`core/connection.rs:1883`). The connection compiled against its own copy of
+the schema, which still has the temporary id.
+
+```bash
+git -C <turso> checkout 4874c76f5
+git -C <turso> apply <this repo>/harness/repro/mode-t-mid-publish-readers.patch
+cd <turso>
+cargo test -p core_tester --test integration_tests mid_publish -- --nocapture
+```
+
+The test passed in 3 of 3 runs.
