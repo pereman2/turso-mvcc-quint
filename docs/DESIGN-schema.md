@@ -594,6 +594,7 @@ Results (4 workers, `MaxTs = 4`):
 | `truncateFlagOn` | No error | No error, 28,866,833 distinct states |
 | `reachBeginMidPublish` | `NeverBeginsMidPublish` fails | Fails, 9,569 distinct states |
 | `truncateNoRefreshRoot` | `OpenCorrect` fails | Fails, 31,630 distinct states |
+| `truncateTwoReaders` (2 readers, 1 pass, 1 page) | No error | No error, 22,911,262 distinct states (1,023 s) |
 
 A reader that compiled before the schema step meets a negative root of a
 table that this pass created. `GuardRefreshRoot` maps it through the binding,
@@ -604,6 +605,47 @@ these bounds. Without `GuardRefreshRoot`, `OpenCorrect` fails
 (`truncateNoRefreshRoot`). The model merges R1 to R4 and S1 with S2. A
 split between R1 and R2 is not verified. The model keeps `Alters` off in mode
 T.
+
+#### Readers between the publish steps
+
+`reachBeginMidPublish` showed only a begin between two publish steps. With
+`TrackMidPublish = true`, `ReaderPrepare`, `ReaderOpen`, `ReaderRead` and
+`ReaderBegin` record in `seen` each step that runs after the roots, header or
+schema step and before the next one. The constant is off in every other
+configuration, so their state counts stay the same. Each witness below must
+fail (4 workers, the bounds of `reachBeginMidPublish`: 2 tables, 2 pages, 1
+reader, 1 pass, `MaxTs = 4`). A run stops at the first violation, so its state
+count changes from run to run; `reachBeginMidPublish` stopped at 7,877 states
+this time.
+
+| Witness | What it shows | Result |
+|---|---|---|
+| `reachPrepareMidRoots`, `reachPrepareMidHeader`, `reachPrepareMidSchema` | A statement compiles after that step | Fail as expected, 1,626, 3,879 and 9,033 states |
+| `reachOpenMidRoots`, `reachOpenMidHeader`, `reachOpenMidSchema` | A cursor opens after that step | Fail as expected, 11,407, 21,521 and 55,275 states |
+| `reachReadMidRoots`, `reachReadMidHeader`, `reachReadMidSchema` | A read runs after that step | Fail as expected, 28,481, 48,073 and 112,416 states |
+| `reachReadMidRefresh` | A reader that compiled a temporary id reads mid-publish through the binding that the roots step made readable (`GuardRefreshRoot`) | Fails as expected, 22,920 states |
+| `reachSchemaUpdatedGenCurrent` | `begin_tx` refuses a statement compiled against the current shared schema: it prepared between the schema step and the generation step | Fails as expected, 64,631 states |
+
+So every reader step is reachable between every two publish steps at the
+bounds of `truncateFlagOn` (which has `MaxCheckpoints = 2`, so it holds these
+paths too), and there `ReadsCorrect` and `OpenCorrect` hold.
+`truncateTwoReaders` adds a second reader with one page (with two pages TLC passed 10 GB of queue in 45 minutes and was stopped): one reader runs between the steps
+while the other holds a snapshot and makes the TRUNCATE backfill fail with
+Busy.
+
+The engine agrees. `harness/repro/mode-t-mid-publish-readers.patch` adds
+probe points at the three places inside `apply_checkpoint_publish_window`
+(checkpoint.rs:2077-2127 at turso main 4874c76f5: roots at 2092-2113, header
+at 2116-2122, schema at 1940-2069, generation at 2070) and runs a reader on
+another connection there. A new statement, a statement prepared before the
+pass and a statement prepared there and run after the pass all read the right
+rows at each point, for a table that this pass gives its root page and for a
+table that already had one. The only cost is one reprepare, as
+`reachSchemaUpdatedGenCurrent` predicts. At the generation point the engine
+reprepares for a reason that the model does not have: the connection compiles
+against its own copy of the schema, and `mvcc_begin_schema_generation` sees
+that `Database::schema` changed with the same version (connection.rs:1883).
+The model compiles against `Database::schema` directly.
 
 ### The checkpoint owner
 

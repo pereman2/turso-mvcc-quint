@@ -94,6 +94,9 @@ open reader, checkpoint passes that stop before they complete, and mode T.
   reparse, the raw WAL API and `wal_insert_begin` sessions are not modeled.
 - Mode T (flag on plus `PRAGMA wal_checkpoint(TRUNCATE)`) is only partly
   modeled. WAL restart and the blocking final GC sweep are not in the specs.
+  The schema spec splits the mode T publish into four steps, and readers
+  prepare, begin, open and read between them (`DESIGN-schema.md`, "Readers
+  between the publish steps").
 - Index rows in modes B and T, index DDL, unique indexes and more than one
   row. The index spec covers one row and one index in mode P
   (`DESIGN-indexes.md`).

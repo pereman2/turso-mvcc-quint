@@ -3140,6 +3140,63 @@ module truncateFlagOn {
   ).* from "./MvccPassiveSchema"
 }
 
+// Expect no error: mode T with two readers, one pass and one page. One reader
+// can prepare, begin, open or read at each publish step while the other holds
+// a snapshot, which makes the TRUNCATE backfill fail with Busy. With two pages
+// TLC did not finish in 45 minutes (more than 10 GB of queue).
+// Invariants: TypeOK ReadsCorrect OpenCorrect NoSharedOwner RecoveryCorrect PagesAccounted CookieNotBehind KindsMatch NoLiveDestroy SchemaRowCurrent StampsAtOrAfterBinding GcNeverRunsUnderNewerBinding NoLeakedPages
+module truncateTwoReaders {
+  import MvccPassiveSchema(
+    Objs = Set("t1", "t2"),
+    Pages = Set(2),
+    Readers = Set("r1", "r2"),
+    MaxTs = 4,
+    FixPublishFailedCommit = false,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 1,
+    Indexes = Set(),
+    RowidCache = "off",
+    IdxTable = "t1",
+    Alters = false,
+    CatalogReads = false,
+    SyncObjectMap = false,
+    Mode = "truncateFlagOn",
+    TrackMidPublish = false,
+    CheckpointOwnerReaders = true,
+    GcSamplesFirst = false,
+    GuardMatCheck = true,
+    GuardCoversBegin = true,
+    GuardCoversEnd = true,
+    GuardRetireOnDestroy = true,
+    GuardBindingGcLwm = true,
+    GuardAllocRetiresStale = true,
+    GuardOpenFallback = true,
+    GuardBusyOnUnpublished = true,
+    GuardGenerationGate = true,
+    GuardCookieCheck = true,
+    GuardPatchKeepsEnd = true,
+    GuardEndedCreated = true,
+    GuardFreedOnly = true,
+    GuardRefreshRoot = true,
+    GuardCatalogGcFloor = true,
+    GuardCatalogGcLwm = true,
+    GuardFrozenMark = true,
+    GuardGcRechecksIdleLwm = true,
+    FixDisjointIds = true,
+    FixPersistIds = true,
+    FixHeaderCookieMax = true,
+    FixInnerTxChecks = true,
+    FixDdlRebases = true,
+    FixAlterPatch = true,
+    FixAlterRecovery = true,
+    FixRefuseCheckpointOwner = true,
+    FixPermanentLogId = false
+  ).* from "./MvccPassiveSchema"
+}
+
+
 // Expect NeverBeginsMidPublish to fail: in mode T a reader begins after the
 // root map is published and before the schema generation moves.
 // Invariants: NeverBeginsMidPublish

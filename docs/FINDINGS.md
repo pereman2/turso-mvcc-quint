@@ -445,3 +445,10 @@ says otherwise.
   configurations (2 seeds each) and of the schema main configuration and
   `truncateFlagOn` (1 seed each), finds no violation. No TLC or Apalache
   run. Row 25a is now reproduced (above). No other divergence.
+- 2026-11-30, schema spec, gap 3 (readers between the mode T publish steps).
+  Engine: turso main `4874c76f5` with `harness/repro/mode-t-mid-publish-readers.patch`.
+  Eleven `reach*` witnesses fail as expected, so a prepare, an open and a read
+  can each run after the roots, header and schema steps. `truncateTwoReaders`
+  finds no error (22,911,262 distinct states). On the engine a reader at
+  each of the three probe points reads the right rows in 18 of 18 runs, and the
+  only cost is one reprepare. No divergence and no new finding.

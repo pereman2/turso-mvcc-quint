@@ -347,7 +347,7 @@ instead of `CookieNotBehind`.
 
 | Trace | Engine result |
 |---|---|
-| `reachBeginMidPublish`, `ownerCatalog` | Refused: the driver has no mode T publish steps and no checkpoint on a reader's connection |
+| `reachBeginMidPublish`, the `reach*Mid*` witnesses, `reachSchemaUpdatedGenCurrent`, `ownerCatalog` | Refused: the driver has no mode T publish steps (`harness/repro/mode-t-mid-publish-readers.patch` checks these paths on the engine instead) and no checkpoint on a reader's connection |
 | `reachGcWithPinned` | Refused at the `GcApply` step: `rootpage_gc_protected` holds in the engine |
 | `reachGcAfterBegin` | Not replayed to the `GcApply` step. The traces that `quint run` found stop first at the existing `GcDropped` hole at `CheckpointFinish` or at the refusal of a frame between a pin and a begin. So this run does not show that the engine rechecks the lwm |
 | 200 random `gcSample` and `gcSampleCatalog` traces | Most conform. The rest fail with `CookieBehind` (#11499) or `RecoveryRows` (#11502), or `GcDropped` at `CheckpointFinish`, or are refused. Random traces of the old spec `main` fail the same ways |
