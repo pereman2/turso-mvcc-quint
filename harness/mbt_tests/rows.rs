@@ -912,8 +912,11 @@ impl RowDriver {
 
     /// A mode B pass, one spec step. `fails` is a pass that stops at
     /// `CheckpointWal` after its publish, because a pager reader holds a WAL
-    /// read mark. The test cannot inject an I/O error there, so it refuses
-    /// such a trace when no reader is pinned.
+    /// read mark. When no spec reader is pinned (gap 24, the gate-first
+    /// configurations), the driver holds a raw pager read mark on a spare
+    /// connection for the pass only, the way a raw WAL reader with no MVCC
+    /// transaction does (`Connection::wal_get_frame`). The pass then returns
+    /// `Busy` at `CheckpointWal` as the spec says.
     fn checkpoint_blocking(&mut self, step: &Step, fails: bool) -> StepOutcome {
         if !self.blocking {
             return refuse("a mode B action in a trace for the passive flag");
@@ -923,9 +926,22 @@ impl RowDriver {
             .entries()
             .iter()
             .any(|(_, state)| state.field("pinned").bool());
-        if fails && !pinned {
-            return refuse("CheckpointBlockingFail without a pinned reader needs an I/O error");
+        let raw_reader = if fails && !pinned {
+            let conn = self.db.connect();
+            let pager = conn.pager.load().clone();
+            pager.begin_read_tx().unwrap();
+            Some((conn, pager))
+        } else {
+            None
+        };
+        let result = self.checkpoint_blocking_pass(step, fails);
+        if let Some((_conn, pager)) = raw_reader {
+            pager.end_read_tx();
         }
+        result
+    }
+
+    fn checkpoint_blocking_pass(&mut self, step: &Step, fails: bool) -> StepOutcome {
         let spec_wrote = step.var("wal").items().len() > self.frames.len() - 1;
         self.ck.start_blocking();
         let wrote = self.ck.commit();
@@ -1467,6 +1483,35 @@ fn generated_blocking_row_traces_conform() {
         replayed == GENERATED_BLOCKING_ROW_TRACES.len(),
         "only {replayed} traces replayed: a change to the driver or the engine refuses more traces"
     );
+}
+
+/// Gap 24, the gate-first fix. Traces of `mbtBlockingGateFirst` and of the
+/// witness `reachGateFirstDropsUnbackfilled`: a pass fails after its publish
+/// while no spec reader is pinned (the driver holds a raw pager read mark for
+/// that pass), GC empties the chain of a key whose delete is only in the
+/// unbackfilled WAL frame, and in rows-blocking-gate-first-1324 readers then
+/// pin, begin and read. The engine must agree at every step, also on the
+/// version counts after `Gc` (`check_chains`).
+const GATE_FIRST_ROW_TRACES: [(&str, &str); 2] = [
+    (
+        "rows-blocking-gate-first-1324",
+        include_str!("traces/rows-blocking-gate-first-1324.itf.json"),
+    ),
+    (
+        "MvccPassiveCheckpoint-reachGateFirstDropsUnbackfilled",
+        include_str!("traces/MvccPassiveCheckpoint-reachGateFirstDropsUnbackfilled.itf.json"),
+    ),
+];
+
+#[test]
+fn gate_first_row_traces_conform() {
+    for (name, trace) in GATE_FIRST_ROW_TRACES {
+        assert_eq!(
+            replay(name, trace, Expect::Conforms, &mut RowDriver::new_blocking()),
+            Replay::Done,
+            "{name} was refused"
+        );
+    }
 }
 
 /// Negative control for the chain check. The bug trace of the variant

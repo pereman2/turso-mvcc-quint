@@ -140,6 +140,20 @@ Run on 2026-11-17 at the pinned rev 0c9fe0dd9:
   at the `Gc` step and the engine keeps it.
 - All of `mbt_tests`: 14 passed, 5 ignored.
 
+Gap 24, the gate-first fix (`mbtBlockingGateFirst`, turso-mvcc-quint
+2026-11-30). In these traces a pass can fail after its publish while no spec
+reader is pinned. The engine cannot fail there by itself, so for such a pass
+`checkpoint_blocking` holds a raw pager read mark on a spare connection, the
+way a raw WAL reader with no MVCC transaction does, and ends it after the pass.
+2,300 fresh traces (made with `quint run --backend typescript`, because the
+download of the Rust simulator was blocked): `2300 traces: 2300 replayed, 0
+refused, 0 failed`. 1,051 of them have a failed pass, and 17 reach the witness
+of `NeverDropsUnbackfilledChange` (GC empties the chain of a key whose delete
+is only in an unbackfilled WAL frame). `gate_first_row_traces_conform` replays
+two committed traces: `rows-blocking-gate-first-1324` (after that drop,
+readers pin, begin and read) and the witness trace of
+`reachGateFirstDropsUnbackfilled`. All of `mbt_tests`: 20 passed, 6 ignored.
+
 The engine has no fix of `FixB2WaitsForPinned`. The fixed spec allows no
 `Gc` step while a stale pin exists, so these traces never run the engine GC
 inside the bug window. In the 300 traces, 850 states had a stale pin, and
