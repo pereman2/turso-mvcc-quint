@@ -1552,16 +1552,51 @@ module MvccPassiveSchema {
 
   val GcKeys: Set[int] = Objs.filter(x => BindingGcDrops(x)).map(x => CacheKey(x))
 
+  // The row chains after the stamp of this pass.
+  val StampedChains: str -> Set[Version] =
+    Objs.mapBy(o =>
+      if (ck.written.contains(o))
+        // stamp_chain_materialized: the terminal event of a version (its end,
+        // else its begin) is at or before snap.
+        chain.get(o).map(v => if ((if (v.e != Inf) v.e else v.b) <= ck.snap)
+                                { ...v, mat: ck.frame } else v)
+      else chain.get(o))
+
+  // gc_floor_reader_mark (checkpoint.rs:2160): the marks in txs, the pager
+  // pins and the new backfill_floor.
+  val FinishFloor: int = {
+    val ddlMark = if (CatalogReads and ddl.pc != "none") Set(ddl.mark) else Set()
+    Min(Pinned.union(Registered).map(r => rd.get(r).mark).union(Set(nBackfill)).union(ddlMark))
+  }
+
+  /* With RowUpdates, the row GC of the pass (gap 21). TruncateWal samples
+     the lwm (checkpoint.rs:3412). GcTableRows stamps each chain of the write
+     set and runs gc_chain_now on it with that lwm and FinishFloor, without
+     rootpage_gc_protected (checkpoint.rs:2175-2245). Finalize runs the same
+     rules on every chain, with rootpage_gc_protected
+     (drop_unused_row_versions_unlink_empty_at, checkpoint.rs:3470,
+     mod.rs:8524). No yield point lies between TruncateWal and Finalize, and
+     GcTableRows yields only after 1024 rows (COLLECT_PREEMPTION_THRESHOLD),
+     so the whole GC is part of this one step. Without RowUpdates the step
+     only stamps, as before, so the older configurations keep their state
+     spaces. */
+  def FinishBind(x: str): Bind = if (BindingGcDrops(x)) NoBind else bind.get(x)
+
+  val FinishChains: str -> Set[Version] =
+    if (not(RowUpdates)) StampedChains
+    else Objs.mapBy(o => {
+      val c1 = if (ck.written.contains(o))
+                 GcRowChain(StampedChains.get(o), FinishFloor, Lwm, NoTx)
+               else StampedChains.get(o)
+      val guarded = GuardRootGcProtected and FinishBind(o).in
+                      and FinishBind(o).mat > FinishFloor
+      if (guarded) c1 else GcRowChain(c1, FinishFloor, Lwm, NoTx)
+    })
+
   action CheckpointFinish: bool = all {
     ck.pc == "truncated",
     backfillFloor' = nBackfill,
-    chain' = Objs.mapBy(o =>
-               if (ck.written.contains(o))
-                 // stamp_chain_materialized: the terminal event of a version
-                 // (its end, else its begin) is at or before snap.
-                 chain.get(o).map(v => if ((if (v.e != Inf) v.e else v.b) <= ck.snap)
-                                         { ...v, mat: ck.frame } else v)
-               else chain.get(o)),
+    chain' = FinishChains,
     // GcTableRows and the passive Finalize sweep run the same rules on every
     // row, with the pager-pinned readers and the new backfill_floor as the
     // floor (gc_floor_reader_mark, checkpoint_state_machine.rs:2237-2250).
@@ -1570,8 +1605,11 @@ module MvccPassiveSchema {
                                   and CatDropped(o)))
                seen.union(Set("CatalogGcDropped")) else seen)
               .union(if (GcKeys.intersect(rcache.keys()) != Set()) Set("CacheGcDropped")
-                     else Set()),
-    bind' = Objs.mapBy(x => if (BindingGcDrops(x)) NoBind else bind.get(x)),
+                     else Set())
+              .union(if (Objs.exists(o => StampedChains.get(o).exists(v =>
+                                       v.e != Inf and not(FinishChains.get(o).contains(v)))))
+                       Set("CkGcRule2") else Set()),
+    bind' = Objs.mapBy(x => FinishBind(x)),
     // gc_rootpage_entries drops the cache of the key of each binding it drops
     // (mod.rs:4892-4907).
     rcache' = DropKeys(rcache, GcKeys),
@@ -2228,6 +2266,8 @@ module MvccPassiveSchema {
   val NeverRowGcEnded: bool = not(seen.contains("GcRule2"))
   // Rule 2 drops a row version that ended after the begin of an open reader.
   val NeverRowGcPastLwm: bool = not(seen.contains("GcRule2PastLwm"))
+  // The row GC of a checkpoint pass drops an ended row version (RowUpdates).
+  val NeverCkGcEnded: bool = not(seen.contains("CkGcRule2"))
   // A row update ends a version (RowUpdates).
   val NeverRowUpdates: bool = not(Objs.exists(o => ins.get(o).u != 0))
   // Two writers hold uncommitted rows of one table.
