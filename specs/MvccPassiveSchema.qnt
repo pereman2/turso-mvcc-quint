@@ -117,6 +117,7 @@ module MvccPassiveSchema {
                                 // steps of the mode T publish. Only the reach* witnesses and
                                 // truncateMidPublish set it, so other state counts stay the same.
   const GcSamplesFirst: bool    // GC samples lwm and the floor, then applies the rules per chain
+  const RowUpdates: bool        // true: an UPDATE can change the row of a table once (gap 21).
   const SyncObjectMap: bool     // true: each row commit records its object map (portable changes).
   const RowidCache: str         // "off": no rowid allocator cache in the model. "on": the code,
                                 // the cache is keyed by the table id. "keyByRoot": a mutation,
@@ -141,6 +142,10 @@ module MvccPassiveSchema {
   const GuardCatalogGcLwm: bool      // GC of a sqlite_schema version: Rule 2 e <= lwm, Rule 3 idle
   const GuardFrozenMark: bool        // every statement of a transaction reads pages at the
                                      // WAL mark that its begin pinned
+  const GuardRootGcProtected: bool   // rootpage_gc_protected: GC skips the chains of a table
+                                     // whose binding is stamped above the floor (mod.rs:10562)
+  const GuardRowGcLwm: bool          // Rule 2 on a row chain: the end is at or below lwm
+  const GuardRowGcFloor: bool        // Rule 2 on a row chain: materialized_at <= floor
   const GuardGcRechecksIdleLwm: bool // gc_chain_now computes lwm again when the sample was MAX
 
   // Fixes for open issues. false is the code today.
@@ -181,7 +186,9 @@ module MvccPassiveSchema {
   type Ddl = { pc: str, o: str, kind: str, ts: int, hdr: int, sch: str -> int, dr: Set[int],
                mark: int }
   type Version = { b: int, e: int, value: int, mat: int }
-  type Ins = { ts: int, id: int }
+  // u, uid: with RowUpdates, the commit timestamp and the log record id of
+  // the one UPDATE of the row (0 = none).
+  type Ins = { ts: int, id: int, u: int, uid: int }
   // A RootEntry of table_id_to_rootpage. in = false: no entry.
   type Bind = { in: bool, root: int, begin: int, end: int, mat: int }
   // The version store chain of the sqlite_schema row of an object. gone: GC
@@ -258,7 +265,7 @@ module MvccPassiveSchema {
 
   pure val NoBind: Bind = { in: false, root: 0, begin: 0, end: Inf, mat: 0 }
   pure val NoCat: Cat = { c: 0, d: Inf, a: 0, r1: 0, r2: 0 }
-  pure val NoIns: Ins = { ts: 0, id: 0 }
+  pure val NoIns: Ins = { ts: 0, id: 0, u: 0, uid: 0 }
   pure val NoSCat: SCat = { gone: false, mat: 0, tomb: false }
   pure val IdleWr: Wr = { k: 0, t: 0, n: 0 }
   pure val RowWriters: Set[str] = if (RowidCache == "off") Set() else Set("w1", "w2")
@@ -279,8 +286,17 @@ module MvccPassiveSchema {
 
   def Oracle(o: str, b: int): int =
     if (not(LiveAt(o, b))) Gone
+    else if (ins.get(o).u != 0 and ins.get(o).u < b) ins.get(o).u
     else if (ins.get(o).ts != 0 and ins.get(o).ts < b) ins.get(o).ts
     else 0
+
+  // The row of o has an insert or an update in this checkpoint window. The
+  // pass writes the newest one (collect_table_row_versions).
+  def RowIn(o: str): bool = InWindow(ins.get(o).ts) or InWindow(ins.get(o).u)
+  def RowVal(o: str): int = if (InWindow(ins.get(o).u)) ins.get(o).u else ins.get(o).ts
+
+  // The newest row event of o (0 = no row).
+  def RowLast(o: str): int = if (ins.get(o).u != 0) ins.get(o).u else ins.get(o).ts
 
   pure val FreeCell: Cell = { own: NoObj, value: 0 }
 
@@ -595,7 +611,8 @@ module MvccPassiveSchema {
       chain' = Objs.mapBy(x =>
                  if (ws.contains(x)) Set({ b: ts, e: Inf, value: ts, mat: 0 })
                  else chain.get(x)),
-      ins' = Objs.mapBy(x => if (ws.contains(x)) { ts: ts, id: LogId(x) } else ins.get(x)),
+      ins' = Objs.mapBy(x => if (ws.contains(x)) { ts: ts, id: LogId(x), u: 0, uid: 0 }
+                             else ins.get(x)),
       scat' = scat,
       // The object map of this commit (populate_portable_changes).
       omap' = if (SyncObjectMap) omap.set(o, MapName(LogId(o))) else omap,
@@ -614,6 +631,36 @@ module MvccPassiveSchema {
                 .union(if (not(FixPermanentLogId) and NamesFor(LogId(o)) == Set()
                            and MapNames(LogId(o)) != Set())
                          Set("MapFromBinding") else Set()),
+      UnchangedSchemaVars, UnchangedStoreVars, rd' = rd, err' = err,
+      UnchangedRowidVars,
+    }
+  }
+
+  // UPDATE of the row of table o, as one atomic commit (gap 21, RowUpdates).
+  // The commit ends the current version and adds a new one with the commit
+  // timestamp as its value. Each row is updated at most once, which bounds
+  // the state space. The model updates a row only while its current version
+  // is in the version store. An update of a row that GC dropped reads the
+  // B-tree row into the store first, which the model leaves out. A table
+  // with indexes has no update (the RowUpdates configurations have no index).
+  action UpdateRow(o: str): bool = {
+    val ts = clock + 1
+    all {
+      RowUpdates,
+      RowidCache == "off",
+      not(SyncObjectMap),
+      ddl.pc == "none",
+      not(Indexes.contains(o)), LiveIndexes(o) == Set(),
+      cat.get(o).c != 0, cat.get(o).d == Inf, pub.get(o) != 0,
+      ins.get(o).ts != 0, ins.get(o).u == 0,
+      chain.get(o).exists(v => v.e == Inf),
+      clock < MaxTs,
+      clock' = ts,
+      lastCommitted' = Max(Set(lastCommitted, ts)),
+      chain' = chain.set(o, chain.get(o).map(v => if (v.e == Inf) { ...v, e: ts } else v)
+                              .union(Set({ b: ts, e: Inf, value: ts, mat: 0 }))),
+      ins' = ins.setBy(o, x => { ...x, u: ts, uid: LogId(o) }),
+      scat' = scat, omap' = omap, seen' = seen,
       UnchangedSchemaVars, UnchangedStoreVars, rd' = rd, err' = err,
       UnchangedRowidVars,
     }
@@ -836,6 +883,10 @@ module MvccPassiveSchema {
       val b = rd.get(r).b
       val m = rd.get(r).mark
       val vis = Visible(chain.get(x), b)
+      // A version that ended before the begin shadows the B-tree row, as in
+      // MvccPassiveCheckpoint.qnt (BtreeRowValid). Only RowUpdates has ended
+      // row versions.
+      val shadow = chain.get(x).exists(v => v.e < b)
       val rdbl = Readable(x, b, m)
       val page = if (rd.get(r).root > 0) rd.get(r).root
                  else if (GuardRefreshRoot) bind.get(x).root
@@ -843,7 +894,7 @@ module MvccPassiveSchema {
       val bt = if (Pages.contains(page)) BtreeAt(rd.get(r).pm).img.get(page) else FreeCell
       val btOk = not(rdbl) or bt.own == o
       val res = if (vis != Set()) AnyValue(vis)
-                else if (rdbl and bt.own == o) bt.value
+                else if (rdbl and bt.own == o and not(shadow)) bt.value
                 else 0
       val want = Oracle(o, b)
       val ok = btOk and x == o and res == want
@@ -995,7 +1046,7 @@ module MvccPassiveSchema {
 
   // The row of o, if its insert is in this window, goes to page p.
   def WithRow(img: int -> Cell, o: str, p: int): int -> Cell =
-    if (InWindow(ins.get(o).ts)) img.setBy(p, c => { ...c, value: ins.get(o).ts }) else img
+    if (RowIn(o)) img.setBy(p, c => { ...c, value: RowVal(o) }) else img
 
   // One sqlite_schema row and the table's row, in the WriteRow state. The
   // order of tables is free, which covers every write_set order.
@@ -1008,7 +1059,7 @@ module MvccPassiveSchema {
       val d = cat.get(o).d
       val createdIn = InWindow(c)
       val droppedIn = InWindow(d)
-      val rowIn = InWindow(ins.get(o).ts)
+      val rowIn = RowIn(o)
       val todo = ck.todo.exclude(Set(o))
       // The four cases exclude each other. An if chain, not an any, keeps
       // the name of this action in the traces of `quint run --mbt`.
@@ -1131,7 +1182,7 @@ module MvccPassiveSchema {
   // Rows of a table that this pass destroys are not written.
   def CkRows(k: CkState, o: str): CkState =
     if (and {
-          InWindow(ins.get(o).ts), Pages.contains(k.bcat.get(o)),
+          RowIn(o), Pages.contains(k.bcat.get(o)),
           not(k.ops.exists(op => Set("remove", "retire").contains(op.op) and op.o == o)),
         })
       { ...k, img: WithRow(k.img, o, k.bcat.get(o)), written: k.written.union(Set(o)),
@@ -1506,7 +1557,10 @@ module MvccPassiveSchema {
     backfillFloor' = nBackfill,
     chain' = Objs.mapBy(o =>
                if (ck.written.contains(o))
-                 chain.get(o).map(v => if (v.b <= ck.snap) { ...v, mat: ck.frame } else v)
+                 // stamp_chain_materialized: the terminal event of a version
+                 // (its end, else its begin) is at or before snap.
+                 chain.get(o).map(v => if ((if (v.e != Inf) v.e else v.b) <= ck.snap)
+                                         { ...v, mat: ck.frame } else v)
                else chain.get(o)),
     // GcTableRows and the passive Finalize sweep run the same rules on every
     // row, with the pager-pinned readers and the new backfill_floor as the
@@ -1562,16 +1616,55 @@ module MvccPassiveSchema {
   // ---------------------------------------------------------------------------
   // Garbage collection of the version store
 
-  // Rule 3: drop the last current version when the B-tree has it for every
-  // reader and no reader is open.
-  action Gc(o: str): bool = all {
-    not(GcSamplesFirst),
-    chain.get(o) != Set(),
-    chain.get(o).forall(v => v.mat != 0 and v.mat <= GcFloor),
-    Lwm == Inf,
-    chain' = chain.set(o, Set()),
-    clock' = clock, lastCommitted' = lastCommitted, UnchangedSchemaVars, ins' = ins,
-    scat' = scat, omap' = omap, UnchangedRowidVars, UnchangedStoreVars, rd' = rd, seen' = seen, err' = err,
+  /* gc_version_chain on a row chain (mod.rs:8626-8690), passive form.
+     Rule 1 drops versions with no begin and no end. A rollback removes the
+     versions that its transaction created and clears the end it set
+     (rollback_version_chain, mod.rs:7283), so such a version is a B-tree row
+     that the store loaded and a rolled-back delete ended. The spec loads no
+     B-tree row into the store, so Rule 1 never applies.
+     Rule 2 drops a version that ended at e <= lwm once the B-tree has its
+     end for every reader: materialized_at != 0 and materialized_at <= floor.
+     Rule 3 then drops the one version left when it is current, stamped for
+     every reader, and no transaction is open (lwm == MAX). */
+  def Rule2Drops(v: Version, floor: int, lwm: int): bool = and {
+    v.e != Inf,
+    GuardRowGcLwm implies v.e <= lwm,
+    GuardRowGcFloor implies (v.mat != 0 and v.mat <= floor),
+  }
+
+  def GcRowChain(c: Set[Version], floor: int, lwm: int, idle: bool): Set[Version] = {
+    val r2 = c.filter(v => not(Rule2Drops(v, floor, lwm)))
+    if (and {
+          idle, r2.size() == 1,
+          r2.forall(v => v.e == Inf and v.mat != 0 and v.mat <= floor),
+        }) Set()
+    else r2
+  }
+
+  // rootpage_gc_protected (mod.rs:10562): the binding of the table is stamped
+  // above the floor, so GC skips the whole chain.
+  def RootGcProtected(o: str, floor: int): bool =
+    GuardRootGcProtected and bind.get(o).in and bind.get(o).mat > floor
+
+  // Outcomes of a row GC step, for the reachability checks.
+  // GcRule2PastLwm: Rule 2 drops a version that a reader can still see
+  // (only with GuardRowGcLwm off).
+  def RowGcSeen(o: str, floor: int, lwm: int): Set[str] =
+    (if (chain.get(o).exists(v => Rule2Drops(v, floor, lwm))) Set("GcRule2") else Set())
+      .union(if (chain.get(o).exists(v => Rule2Drops(v, floor, lwm) and v.e > Lwm))
+               Set("GcRule2PastLwm") else Set())
+
+  action Gc(o: str): bool = {
+    val c2 = GcRowChain(chain.get(o), GcFloor, Lwm, Lwm == Inf)
+    all {
+      not(GcSamplesFirst),
+      not(RootGcProtected(o, GcFloor)),
+      c2 != chain.get(o),
+      chain' = chain.set(o, c2),
+      seen' = seen.union(RowGcSeen(o, GcFloor, Lwm)),
+      clock' = clock, lastCommitted' = lastCommitted, UnchangedSchemaVars, ins' = ins,
+      scat' = scat, omap' = omap, UnchangedRowidVars, UnchangedStoreVars, rd' = rd, err' = err,
+    }
   }
 
   // gc_version_chain on the sqlite_schema row of o (table id -1). The model
@@ -1631,11 +1724,12 @@ module MvccPassiveSchema {
                    with a new sample (cursors at mod.rs:8302, 8404). A model
                    call may apply to any subset of chains, so every budget
                    and cursor position is a model run.
-     Rule 1 (aborted versions) and Rule 2 (ended versions, mod.rs:8591-8620)
-     find nothing in a row chain of this spec: a row is inserted once and
-     never updated, deleted or rolled back. The sqlite_schema chain of a
-     dropped table is Rule 2 (CatGcOkWith). rootpage_gc_protected
-     (mod.rs:8282, 8372) is left out, as for Gc (StampsAtOrAfterBinding). */
+     GcApply runs Rules 2 and 3 on a row chain (GcRowChain). Rule 2 finds an
+     ended row version only with RowUpdates. Rule 1 never applies (see Gc).
+     The sqlite_schema chain of a dropped table is Rule 2 (CatGcOkWith).
+     rootpage_gc_protected (mod.rs:8357, 8439) is GuardRootGcProtected. The
+     main configuration keeps it off: StampsAtOrAfterBinding and
+     GcNeverRunsUnderNewerBinding say that it never changes a decision. */
   // compute_min_reader_mark counts the read mark of an open DDL transaction.
   val DdlMarks: Set[int] = if (CatalogReads and ddl.pc != "none") Set(ddl.mark) else Set()
   val GcFloorNow: int = Min(Set(GcFloor).union(DdlMarks))
@@ -1657,24 +1751,28 @@ module MvccPassiveSchema {
   action GcSample: bool = all {
     GcSamplesFirst,
     gcs.pc == "idle",
-    // Only Rule 2 of a sqlite_schema chain reads the lwm value. Without
-    // CatalogReads the sample keeps 0, so TLC does not split states on it.
-    gcs' = { pc: "sampled", at: clock, lwm: if (CatalogReads) Lwm else 0, idle: NoTx,
+    // Only Rule 2 reads the lwm value: on a sqlite_schema chain, or on a row
+    // chain with RowUpdates. Without both the sample keeps 0, so TLC does not
+    // split states on it.
+    gcs' = { pc: "sampled", at: clock, lwm: if (CatalogReads or RowUpdates) Lwm else 0,
+             idle: NoTx,
              floor: GcFloorNow },
     chain' = chain, scat' = scat, seen' = seen,
     UnchangedForGc,
   }
 
-  // Rule 3 on the row chain of o.
-  action GcApply(o: str): bool = all {
-    if (Indexes.contains(o)) gcs.pc == "index" else gcs.pc == "sampled",
-    chain.get(o) != Set(),
-    chain.get(o).forall(v => v.mat != 0 and v.mat <= gcs.floor),
-    GcIdleNow,
-    chain' = chain.set(o, Set()),
-    seen' = seen.union(GcSeen),
-    scat' = scat, gcs' = gcs,
-    UnchangedForGc,
+  // Rules 2 and 3 on the row chain of o, with the sampled values.
+  action GcApply(o: str): bool = {
+    val c2 = GcRowChain(chain.get(o), gcs.floor, GcLwmNow, GcIdleNow)
+    all {
+      if (Indexes.contains(o)) gcs.pc == "index" else gcs.pc == "sampled",
+      not(RootGcProtected(o, gcs.floor)),
+      c2 != chain.get(o),
+      chain' = chain.set(o, c2),
+      seen' = seen.union(GcSeen).union(RowGcSeen(o, gcs.floor, GcLwmNow)),
+      scat' = scat, gcs' = gcs,
+      UnchangedForGc,
+    }
   }
 
   // Rule 2 or Rule 3 on the sqlite_schema chain of o (table id -1, a table chain).
@@ -1751,6 +1849,8 @@ module MvccPassiveSchema {
     DdlFinish,
     nondet o = Objs.oneOf()
     WriteRow(o),
+    nondet o = Objs.oneOf()
+    UpdateRow(o),
     all {
       RowidCache != "off",
       nondet w = RowWriters.oneOf()
@@ -1866,11 +1966,11 @@ module MvccPassiveSchema {
 
   val RecoveryPanics: bool = ReplayedCreates.exists(l => BootOwner(l.root) != Set())
 
-  def RowTarget(o: str): Set[str] = {
-    val id = ins.get(o).id
+  def RowTargetOf(id: int): Set[str] =
     if (BootOwner(id) != Set()) BootOwner(id)
     else ReplayedCreates.filter(l2 => l2.root == id).map(l => l.o)
-  }
+
+  def RowTarget(o: str): Set[str] = RowTargetOf(ins.get(o).id)
 
   def Replay(o: str): Set[LogRec] = ddlLog.filter(l => l.o == o and l.ts > Meta)
 
@@ -1897,10 +1997,19 @@ module MvccPassiveSchema {
 
   // The row of a live table after recovery: from its log record when that is
   // above the boundary, else from its B-tree page.
+  // With an update, its record must map to o too when it is above the
+  // boundary, and the B-tree holds the newest event below it.
   def RowRecovered(o: str): bool =
     if (ins.get(o).ts == 0) true
-    else if (ins.get(o).ts > Meta) RowTarget(o) == Set(o)
-    else Pages.contains(Boot.get(o)) and LastImg.img.get(Boot.get(o)).value == ins.get(o).ts
+    else and {
+      ins.get(o).ts > Meta implies RowTarget(o) == Set(o),
+      ins.get(o).u > Meta implies RowTargetOf(ins.get(o).uid) == Set(o),
+      RowLast(o) <= Meta implies
+        (Pages.contains(Boot.get(o)) and LastImg.img.get(Boot.get(o)).value == RowLast(o)),
+      // Insert below the boundary, update above: the B-tree holds the insert.
+      (ins.get(o).ts <= Meta and RowLast(o) > Meta) implies
+        (Pages.contains(Boot.get(o)) and LastImg.img.get(Boot.get(o)).value == ins.get(o).ts),
+    }
 
   val RecoveryCorrect: bool = and {
     not(RecoveryPanics),
@@ -1935,21 +2044,22 @@ module MvccPassiveSchema {
                      chain.get(o).forall(v => v.mat == 0 or v.mat >= bind.get(o).mat))
 
   // GC is never enabled on an object whose binding is above the floor. The
-  // guard rootpage_gc_protected blocked GC in that state.
+  // guard rootpage_gc_protected blocked GC in that state. With RowUpdates
+  // this covers Rule 2 as well as Rule 3 (GcRowChain).
   val GcNeverRunsUnderNewerBinding: bool =
     not(Objs.exists(o => and {
       chain.get(o) != Set(),
       bind.get(o).in,
       or {
         and {
-          chain.get(o).forall(v => v.mat != 0 and v.mat <= GcFloor),
-          Lwm == Inf, bind.get(o).mat > GcFloor,
+          GcRowChain(chain.get(o), GcFloor, Lwm, Lwm == Inf) != chain.get(o),
+          bind.get(o).mat > GcFloor,
         },
         // A sampled GC call applies its older floor.
         and {
           gcs.pc != "idle",
-          chain.get(o).forall(v => v.mat != 0 and v.mat <= gcs.floor),
-          GcIdleNow, bind.get(o).mat > gcs.floor,
+          GcRowChain(chain.get(o), gcs.floor, GcLwmNow, GcIdleNow) != chain.get(o),
+          bind.get(o).mat > gcs.floor,
         },
       },
     }))
@@ -2114,6 +2224,12 @@ module MvccPassiveSchema {
   val NeverGcAfterBegin: bool = not(seen.contains("GcAfterBegin"))
   // GC drops a chain while a reader pinned a WAL mark and is not in txs yet.
   val NeverGcWithPinned: bool = not(seen.contains("GcWithPinned"))
+  // Rule 2 drops an ended version of a row chain (RowUpdates).
+  val NeverRowGcEnded: bool = not(seen.contains("GcRule2"))
+  // Rule 2 drops a row version that ended after the begin of an open reader.
+  val NeverRowGcPastLwm: bool = not(seen.contains("GcRule2PastLwm"))
+  // A row update ends a version (RowUpdates).
+  val NeverRowUpdates: bool = not(Objs.exists(o => ins.get(o).u != 0))
   // Two writers hold uncommitted rows of one table.
   val NeverRowidPendingPair: bool = not(seen.contains("RowidPendingPair"))
   // A rowid is allocated after the publish of a table that has rows.
