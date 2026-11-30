@@ -580,3 +580,130 @@ module recoveryNormalFailedTruncateTests {
   run retryTest = retry
   run tailPinTest = tailPin
 }
+
+// GC Rule 3 with two keys whose current versions sit on either side of the
+// backfill floor. A slot-0 pin keeps the frame of key a out of the DB file in
+// the first pass. A WAL pin then caps the second copy at that frame, so the
+// frame of key b stays above the floor. Both pins are pager-only and leave
+// no snapshot, so Rule 3 is limited only by the floor.
+module recoveryTwoKeyRule3 {
+  const Mode: str
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 3,
+    MaxCrashes = 1,
+    MaxFails = 0,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = Mode,
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false
+  ).* from "./MvccRecovery"
+
+  action commit(k: str): bool =
+    CommitWrite(k, false).then(CommitAppendDone).then(CommitFsync).then(CommitPublish)
+
+  action writeCheckpoint = CkBegin("passive").then(CkCommit).then(CkPublish)
+
+  action finishCheckpoint = CkTruncLog.then(CkTruncWal).then(CkGc)
+
+  pure val chainA = Set({ b: 1, e: Inf, v: 1, mat: 2, res: false })
+  pure val chainB = Set({ b: 2, e: Inf, v: 2, mat: 3, res: false })
+
+  // Pass 1 commits frame 1 (key a) and copies nothing. GC stamps a at
+  // position 2, above the floor 1, so Rule 3 keeps it.
+  action aAboveFloor =
+    Init
+      .then(commit("a"))
+      .then(ReaderPin)
+      .expect(reader.dbFile and reader.mark == 1)
+      .then(writeCheckpoint)
+      .then(CkBackfill)
+      .expect(ck.pc == "trunclog" and fs.nBackfill == 0 and fs.dbMem.get("a") == 0)
+      .then(finishCheckpoint)
+      .expect(backfillFloor == 1 and readerLwm == Inf and readerGcFloor == 1
+        and store.get("a") == chainA and store.get("b") == Set())
+      .then(ReaderEnd)
+
+  // Pass 2 commits frame 2 (key b). The WAL pin at mark 2 caps the copy at
+  // frame 1. GC stamps b at position 3. With the floor at 2, Rule 3 drops
+  // the current version of a and keeps the current version of b.
+  action splitFloor =
+    aAboveFloor
+      .then(commit("b"))
+      .then(ReaderPin)
+      .expect(not(reader.dbFile) and reader.mark == 2)
+      .then(writeCheckpoint)
+      .expect(ck.wset == Map("a" -> NotWritten, "b" -> 2) and fs.wal.length() == 2)
+      .then(CkBackfill)
+      .expect(ck.copiedThrough == 1 and fs.dbMem == Map("a" -> 1, "b" -> 0))
+      .then(CkSyncDb)
+      .then(finishCheckpoint)
+      .expect(fs.nBackfill == 1 and backfillFloor == 2 and walEnd == 3
+        and readerLwm == Inf and readerGcFloor == 2
+        and fs.dbDisk == Map("a" -> 1, "b" -> 0) and fs.metaDisk == 1
+        and store.get("a") == Set() and store.get("b") == chainB
+        and reads == Map("a" -> 1, "b" -> 2) and DbFileReadsCorrect)
+
+  action reopen =
+    OpenStart(true)
+      .then(OpenBackfill.then(OpenSyncDb).then(OpenHeader).then(OpenFsyncLog)
+        .then(OpenTruncWal).then(OpenSyncWal).then(OpenFinish))
+      .expect(mode == "run" and clock == 2 and durable == 2 and fs.metaDisk == 2
+        and fs.dbDisk == Map("a" -> 1, "b" -> 2) and fs.wal.length() == 0
+        and reads == Map("a" -> 1, "b" -> 2))
+
+  // A GC floor at the WAL end would drop b too. The DB file has no b, so a
+  // read through the DB file would lose the row.
+  action walEndFloorLosesB =
+    splitFloor
+      .expect(gcChain(store.get("b"), durable, true, walEnd, Inf) == Set()
+        and readAt(Set(), fs.dbDisk.get("b"), clock) == 0 and truth.get("b") == 2)
+
+  // Pass 3 has no new rows. It copies frame 2 and then drops b.
+  action fullBackfillDropsB =
+    splitFloor
+      .then(ReaderEnd)
+      .then(CkBegin("passive"))
+      .expect(not(ck.nonempty))
+      .then(CkCommit.then(CkBackfill).then(CkSyncDb).then(finishCheckpoint))
+      .expect(fs.nBackfill == 2 and backfillFloor == 3 and fs.metaDisk == 2
+        and fs.dbDisk == Map("a" -> 1, "b" -> 2)
+        and store == Map("a" -> Set(), "b" -> Set()) and DbFileReadsCorrect)
+
+  // Power loss after pass 2. The synced WAL holds both frames, and recovery
+  // backfills b from frame 2.
+  action powerLossAfterSplit =
+    splitFloor
+      .then(Crash("disk", false, false))
+      .expect(reader == readerIdle and fs.wal.length() == 2 and fs.metaDisk == 1
+        and fs.dbDisk == Map("a" -> 1, "b" -> 0))
+      .then(reopen)
+}
+
+module recoveryFullTwoKeyRule3Tests {
+  import recoveryTwoKeyRule3(Mode = "full").* from "./RecoveryTests"
+
+  run walEndFloorLosesBTest = walEndFloorLosesB
+  run fullBackfillDropsBTest = fullBackfillDropsB
+  run powerLossAfterSplitTest = powerLossAfterSplit
+}
+
+module recoveryNormalTwoKeyRule3Tests {
+  import recoveryTwoKeyRule3(Mode = "normal").* from "./RecoveryTests"
+
+  run walEndFloorLosesBTest = walEndFloorLosesB
+  run fullBackfillDropsBTest = fullBackfillDropsB
+  run powerLossAfterSplitTest = powerLossAfterSplit
+}

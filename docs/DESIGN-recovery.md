@@ -589,6 +589,43 @@ make variants SPECS=MvccRecovery ONLY="twoCrashes normalTwoCrashes reachCrashInR
   reachCrashAtFsyncLogTorn reachReopenAfterFsyncLogTorn"
 ```
 
+## Rule 3 with two keys on either side of the backfill floor
+
+Passive Rule 3 drops the last current version of a chain only when no
+snapshot is open and its materialization frame is at or below the GC floor.
+The floor is the lower of the backfill floor and the lowest reader mark
+(Turso main `4874c76f5`, `core/mvcc/database/mod.rs:8626-8689`, Rule 3 at
+8667-8681, floor at 8341). The earlier replays used one key, so they could
+not show one GC pass that drops one current version and keeps another.
+
+`recoveryTwoKeyRule3` replays this with keys `a` and `b`, under FULL and
+NORMAL. Both pins are pager pins with no registered snapshot, so the lwm is
+`Inf` and only the floor limits Rule 3.
+
+1. Commit `a = 1`. A slot-0 pin blocks the copy of pass 1, which commits
+   frame 1 and copies nothing. GC stamps `a` at position 2. The floor is 1,
+   so Rule 3 keeps `a`.
+2. Commit `b = 2` and pin the WAL at mark 2. Pass 2 commits frame 2 with
+   only `b` in its write set. The pin caps the copy at frame 1, so the DB
+   file gets `a` and not `b`. GC stamps `b` at position 3. The floor is 2.
+   Rule 3 drops `a` and keeps `b`. A read through the DB file still sees
+   both rows (`DbFileReadsCorrect`).
+3. `walEndFloorLosesB`: a GC floor at the WAL end would also drop `b`, and
+   the DB file has no `b`.
+4. `fullBackfillDropsB`: pass 3 has no new rows. It copies frame 2, and GC
+   then drops `b`.
+5. `powerLossAfterSplit`: a power loss after pass 2 keeps the synced WAL.
+   Recovery backfills both frames and reads `a = 1` and `b = 2`.
+
+The three FULL and three NORMAL replays pass. Replacing the GC floor with
+the WAL end in `CkGc` makes all six fail.
+
+```sh
+cd specs
+quint test RecoveryTests.qnt --main recoveryFullTwoKeyRule3Tests --max-samples 1
+quint test RecoveryTests.qnt --main recoveryNormalTwoKeyRule3Tests --max-samples 1
+```
+
 ## What the model leaves out
 
 - Multiple readers, reader upgrades, preparing dependencies, writer pins,
