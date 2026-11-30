@@ -64,8 +64,14 @@ There are six specs in this folder.
   states in 9 minutes on 8 workers. `DESIGN-indexes.md` gives the design.
 
 - Recovery (`MvccRecovery.qnt`): the checkpoint file steps, crash recovery
-  and open, with the row GC rules of modes B and P. It has no readers, schema
-  or indexes. `DESIGN-recovery.md` gives its configurations and results.
+  and open, with the row GC rules of modes B and P. It has no schema or
+  indexes. Most configurations have no reader. `fullWithReader` and
+  `normalWithReader` add one reader on a separate connection: its pager pin
+  caps the backfill copy and the GC floor, and its registered snapshot keeps
+  the versions it can read. `fullFailedTruncate` and `normalFailedTruncate`
+  add one pager-only pin that makes flag-off TRUNCATE return Busy. A power
+  loss drops the reader. `RecoveryTests.qnt` holds the deterministic replays.
+  `DESIGN-recovery.md` gives its configurations and results.
 - Group commit (`MvccGroupCommit.qnt`): the commit queue, the leader batch,
   the retry path, the log fsync and dropped COMMIT statements. The main
   configuration has 3 transactions (2 FULL, 1 NORMAL) and 4 tickets. TLC
