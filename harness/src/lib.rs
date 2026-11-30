@@ -31,6 +31,7 @@ mod tests {
             );
             traces += 1;
         }
-        assert_eq!(traces, 27);
+        // Traces are added often, so check only that the folder is not empty.
+        assert!(traces > 0, "{dir} has no traces");
     }
 }
