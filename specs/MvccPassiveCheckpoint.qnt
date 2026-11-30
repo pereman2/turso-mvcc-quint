@@ -1784,6 +1784,12 @@ module MvccPassiveCheckpoint {
   val NeverBlockingDropsSuperseded: bool = not(ck.seen.contains("b2DropWithReader"))
   val NeverBlockingDropsCurrent: bool = not(ck.seen.contains("b3Drop"))
   val NeverBlockingFailsAfterPublish: bool = not(ck.seen.contains("blockingFailedPublished"))
+  // Gap 24: GC dropped every superseded version of a key whose change is only in a
+  // WAL frame that no pass backfilled, so a reader pinned below that frame would
+  // read the database file. Reachable only after a failed B pass.
+  val NeverDropsUnbackfilledChange: bool =
+    not(Keys.exists(k => db.get(k) != BtreeAt(k, wal.length())
+                         and chain.get(k).forall(v => v.e == Inf)))
   // Gap 22: the TxID rewrite resets the stamp of a version that a pass stamped.
   val NeverRewritesStamped: bool = not(ck.seen.contains("rewroteStamped"))
   val NeverStampAtRestart: bool = not(ck.seen.contains("stampedAtRestart"))
