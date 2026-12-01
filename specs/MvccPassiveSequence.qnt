@@ -25,8 +25,10 @@
  *              key that it writes, then takes a commit timestamp and writes
  *              the logical log record (Prepare), then finishes.
  *   The checkpoint runs one pass at a time: snapshot, collect, compact the
- *              sequence, commit one WAL frame, publish, backfill, truncate
- *              the logical log, stamp.
+ *              sequence, commit one WAL frame, publish, backfill, restart
+ *              (in TRUNCATE modes when ModelWalRestart is true), truncate the
+ *              logical log, stamp, final sweep (in TRUNCATE modes when
+ *              ModelWalRestart is true).
  *   GC         drops versions. It can run at any time.
  *
  * Properties.
@@ -42,6 +44,14 @@
  *                    current value of the sequence.
  *   NoStrandedVersions  A version whose last event is at or below the
  *                    checkpoint boundary is in the B-tree, so GC can drop it.
+ *   NoReaderCrossesRestart  No pinned connection holds a mark from an older
+ *                    WAL generation.
+ *
+ * WAL restart (ModelWalRestart, DESIGN-sequences.md). walSeq counts WAL
+ * generation changes and genStart maps each sequence to the counted frames
+ * before it. A restart for write (CheckpointBeginPager) and the TRUNCATE
+ * checkpoint restart (CheckpointRestart) require no other pinned reader.
+ * TRUNCATE modes then run CheckpointFinalSweep after CheckpointStamp.
  *
  * Not modeled: the sequence_allocations / sequence_watermark registry (it
  * serves forward-only cursor scans, not nextval), the is_called flag, the
@@ -95,9 +105,16 @@ module MvccPassiveSequence {
   //   "snapshot"  the snapshot timestamp (= durable_txid_max_new)
   const DeleteTsRule: str
 
+  // WAL restart (gap 1). Both false in earlier configurations.
+  const ModelWalRestart: bool        // walSeq, genStart, EffMark, restarts and TRUNCATE final sweep
+  const TruncateNoActiveReader: bool // mode T runs with no active reader through CheckpointRestart
+
   val Vals: Set[int] = 1.to(MaxVal)
   pure val Inf = 1000
   val Start: int = if (Ascending) 1 else MaxVal
+  val IsTruncate: bool = Mode == "truncateFlagOn" or Mode == "blocking"
+  pure val PreRestartPcs: Set[str] =
+    Set("collect", "beginPager", "compact", "compacted", "committed", "published", "backfilled")
 
   /* A version is { b, e, mat }:
        b    begin timestamp. 0 marks a row that was only in the B-tree when
@@ -115,7 +132,8 @@ module MvccPassiveSequence {
   type CkState = { pc: str, owner: str, auto: bool, history: Set[str], purged: Set[PurgedVersion],
                    snap: int, old: int, wset: int -> bool, frame: int,
                    seqdel: Set[int], pagerOwned: bool }
-  type TxState = { pc: str, b: int, mark: int, c: int, ins: int, del: Set[int], nv: bool, outerB: int, outerMark: int, pinned: bool }
+  type TxState = { pc: str, b: int, mark: int, seq: int, c: int, ins: int, del: Set[int], nv: bool,
+                   outerB: int, outerMark: int, outerSeq: int, pinned: bool }
 
   var clock: int                 // Last timestamp taken from the logical clock.
   var chain: int -> Set[Version] // chain[k]: set of versions of key k.
@@ -123,6 +141,8 @@ module MvccPassiveSequence {
   var llog: Set[LogRec]          // Records in the logical log file.
   var wal: List[WalFrame]        // WAL frames written by checkpoints. Frame i is wal[i - 1].
   var nBackfill: int             // WAL frames 1..nBackfill are in the database file.
+  var walSeq: int                // Number of WAL restarts so far (ModelWalRestart).
+  var genStart: int -> int       // genStart[s]: counted frames before sequence s. genStart[0] = 0.
   var db: int -> bool            // db[k]: the row k is in the database file.
   var dbMeta: int                // persistent_tx_ts_max in the database file.
   var durable: int               // durable_txid_max in memory.
@@ -200,6 +220,12 @@ module MvccPassiveSequence {
     if (FramesWith(k, 1, m) == Set()) db.get(k)
     else Frame(Max(FramesWith(k, 1, m))).w.get(k)
 
+  // The counted frame that a connection reads in the B-tree. A mark from an
+  // older WAL generation maps to the same offset in the current generation.
+  def EffMark(m: int, s: int): int =
+    if (s == walSeq) m
+    else Min(Set(wal.length(), genStart.get(walSeq) + (m - genStart.get(s))))
+
   // The read path of one key: the version store first, then the B-tree at
   // the reader's mark.
   def PresentFor(k: int, b: int, m: int): bool =
@@ -224,17 +250,21 @@ module MvccPassiveSequence {
     llog' = Set(),
     wal' = List(),
     nBackfill' = 0,
+    walSeq' = 0,
+    genStart' = Map(0 -> 0),
     db' = Vals.mapBy(k => false),
     dbMeta' = 0,
     durable' = 0,
     backfillFloor' = 0,
     ck' = { pc: "idle", owner: "", auto: false, history: Set(), purged: Set(), snap: 0, old: 0, wset: EmptyFn, frame: 0, seqdel: Set(), pagerOwned: false },
     nCk' = 0,
-    tx' = Txs.mapBy(t => { pc: "idle", b: 0, mark: 0, c: 0, ins: 0, del: Set(), nv: false, outerB: 0, outerMark: 0, pinned: false }),
+    tx' = Txs.mapBy(t => { pc: "idle", b: 0, mark: 0, seq: 0, c: 0, ins: 0, del: Set(), nv: false, outerB: 0, outerMark: 0, outerSeq: 0, pinned: false }),
     writes' = Set(),
     handed' = Set(),
     err' = Set(),
   }
+
+  action UnchangedWal = all { walSeq' = walSeq, genStart' = genStart }
 
   // ---------------------------------------------------------------------------
   // Connections
@@ -248,13 +278,15 @@ module MvccPassiveSequence {
     tx.get(t).pc == "idle",
     clock < MaxTs,
     Mode == "blocking" implies ck.pc == "idle",
+    (Mode == "truncateFlagOn" and TruncateNoActiveReader) implies not(PreRestartPcs.contains(ck.pc)),
     clock' = clock + 1,
     tx' = tx.setBy(t, x => { ...x, pc: "active", b: clock + 1, pinned: true,
-      mark: if (x.outerB != 0 and x.pinned) x.outerMark else wal.length() }),
+      mark: if (x.outerB != 0 and x.pinned) x.outerMark else wal.length(),
+      seq: if (x.outerB != 0 and x.pinned) x.outerSeq else walSeq }),
     chain' = chain, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
     nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
     backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-    handed' = handed, err' = err,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   action OuterBegin(t: str): bool = all {
@@ -263,13 +295,14 @@ module MvccPassiveSequence {
     tx.get(t).pc == "idle", tx.get(t).outerB == 0,
     clock < MaxTs,
     Mode == "blocking" implies ck.pc == "idle",
+    (Mode == "truncateFlagOn" and TruncateNoActiveReader) implies not(PreRestartPcs.contains(ck.pc)),
     clock' = clock + 1,
     tx' = tx.setBy(t, x => { ...x, outerB: clock + 1, outerMark: wal.length(),
-                            mark: wal.length(), pinned: true }),
+                            outerSeq: walSeq, mark: wal.length(), seq: walSeq, pinned: true }),
     chain' = chain, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
     nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
     backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-    handed' = handed, err' = err,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   action OuterEnd(t: str): bool = all {
@@ -279,7 +312,7 @@ module MvccPassiveSequence {
     clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
     wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
     backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-    handed' = handed, err' = err,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   def ReadErr(t: str, got: int): Set[ErrRec] =
@@ -291,43 +324,60 @@ module MvccPassiveSequence {
   action TxRead(t: str): bool = {
     val b = if (tx.get(t).outerB != 0) tx.get(t).outerB else tx.get(t).b
     val mark = if (tx.get(t).outerB != 0) tx.get(t).outerMark else tx.get(t).mark
-    val got = Current(RowsFor(b, mark))
+    val seq = if (tx.get(t).outerB != 0) tx.get(t).outerSeq else tx.get(t).seq
+    val effMark = EffMark(mark, seq)
+    val got = Current(RowsFor(b, effMark))
     val want = Current(OracleRows(b))
+    val persistedAfterRestart = and {
+      seq > 0, got != 0, got == want,
+      Visible(chain.get(got), b) == Set(),
+    }
     all {
       ck.owner != t or ck.pc == "idle",
       tx.get(t).pc == "active" or (tx.get(t).pc == "idle" and tx.get(t).outerB != 0),
       err' = if (got == want) err else err.union(Set({ tx: t, b: b, mark: mark,
                                                       got: got, want: want })),
+      ck' = if (persistedAfterRestart) { ...ck, history: ck.history.union(Set("readAfterRestart")) }
+            else ck,
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
-      backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, tx' = tx, writes' = writes,
-      handed' = handed,
+      backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
+      handed' = handed, UnchangedWal,
     }
   }
 
   // emit_disk_read_nextval: read the current value, compute the next value,
   // insert it. A CYCLE sequence also deletes every other row it sees.
   action TxNextval(t: str): bool = {
-    val rows = RowsFor(tx.get(t).b, tx.get(t).mark)
-    val n = NextOf(Current(rows))
+    val b = tx.get(t).b
+    val effMark = EffMark(tx.get(t).mark, tx.get(t).seq)
+    val rows = RowsFor(b, effMark)
+    val cur = Current(rows)
+    val n = NextOf(cur)
+    val persistedAfterRestart = and {
+      tx.get(t).seq > 0, cur != 0, cur == Current(OracleRows(b)),
+      Visible(chain.get(cur), b) == Set(),
+    }
     all {
       ck.owner != t or ck.pc == "idle",
       tx.get(t).pc == "active",
       n != 0,
-      err' = ReadErr(t, Current(rows)),
+      err' = ReadErr(t, cur),
       tx' = tx.setBy(t, x => { ...x, pc: "written", ins: n,
                                del: if (Cycle) rows.exclude(Set(n)) else Set(),
                                nv: true }),
+      ck' = if (persistedAfterRestart) { ...ck, history: ck.history.union(Set("nextvalAfterRestart")) }
+            else ck,
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
-      backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-      handed' = handed,
+      backfillFloor' = backfillFloor, nCk' = nCk, writes' = writes,
+      handed' = handed, UnchangedWal,
     }
   }
 
   // setval(v): delete every row, insert v.
   action TxSetval(t: str, v: int): bool = {
-    val rows = RowsFor(tx.get(t).b, tx.get(t).mark)
+    val rows = RowsFor(tx.get(t).b, EffMark(tx.get(t).mark, tx.get(t).seq))
     all {
       ck.owner != t or ck.pc == "idle",
       WithSetval,
@@ -337,7 +387,7 @@ module MvccPassiveSequence {
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     }
   }
 
@@ -348,7 +398,7 @@ module MvccPassiveSequence {
     clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
     wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
     backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, writes' = writes,
-    handed' = handed, err' = err,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   // check_version_conflicts: a key conflicts when another commit changed it
@@ -362,7 +412,7 @@ module MvccPassiveSequence {
   def EndRow(k: int, t: str, c: int): Set[Version] =
     val cur = chain.get(k).filter(x => x.e == Inf and x.b != 0)
     if (cur != Set()) chain.get(k).exclude(cur).union(cur.map(x => { ...x, e: c, mat: 0 }))
-    else if (PresentFor(k, tx.get(t).b, tx.get(t).mark))
+    else if (PresentFor(k, tx.get(t).b, EffMark(tx.get(t).mark, tx.get(t).seq)))
       chain.get(k).union(Set({ b: 0, e: c, mat: 0 }))
     else chain.get(k)
 
@@ -409,6 +459,7 @@ module MvccPassiveSequence {
       },
       wal' = wal, nBackfill' = nBackfill, db' = db,
       dbMeta' = dbMeta, durable' = durable, backfillFloor' = backfillFloor, err' = err,
+      UnchangedWal,
     }
   }
 
@@ -419,7 +470,7 @@ module MvccPassiveSequence {
     tx' = tx.setBy(t, x => { ...x, pc: "idle", pinned: x.outerB != 0 and x.pinned }),
     clock' = clock, chain' = chain, llog' = llog, wal' = wal, nBackfill' = nBackfill,
     db' = db, dbMeta' = dbMeta, durable' = durable, backfillFloor' = backfillFloor,
-    ck' = ck, nCk' = nCk, writes' = writes, handed' = handed, err' = err,
+    ck' = ck, nCk' = nCk, writes' = writes, handed' = handed, err' = err, UnchangedWal,
   }
 
   // ---------------------------------------------------------------------------
@@ -437,14 +488,14 @@ module MvccPassiveSequence {
       (FixRefuseCheckpointOwner and owner != "") implies not(Registered.contains(owner)),
       ck.pc == "idle",
       nCk < MaxCheckpoints,
-      Mode == "blocking" implies Registered == Set(),
+      (Mode == "blocking" or (Mode == "truncateFlagOn" and TruncateNoActiveReader)) implies Registered == Set(),
       ck' = { pc: "collect", owner: owner, auto: false, history: ck.history, purged: Set(), snap: SnapshotTs, old: durable, wset: EmptyFn, frame: 0,
               seqdel: Set(), pagerOwned: false },
       nCk' = nCk + 1,
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, tx' = tx, writes' = writes, handed' = handed,
-      err' = err,
+      err' = err, UnchangedWal,
     }
   }
 
@@ -471,13 +522,26 @@ module MvccPassiveSequence {
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     }
+  }
+
+  // A restart needs frames in this generation and all of them backfilled.
+  val CanRestart: bool = and {
+    wal.length() > genStart.get(walSeq),
+    nBackfill == wal.length(),
   }
 
   action CheckpointBeginPager: bool = {
     val stale = ck.owner != "" and tx.get(ck.owner).pinned
                   and tx.get(ck.owner).mark != wal.length()
+    // Restart for write (try_restart_log_before_write): every frame of the
+    // generation is backfilled, and no connection other than the owner holds a pin.
+    val restart = and {
+      ModelWalRestart, not(stale),
+      CanRestart,
+      Pinned.forall(t => t == ck.owner),
+    }
     all {
       ck.pc == "beginPager",
       ck' = { ...ck, pc: if (stale) "idle" else "compact", pagerOwned: not(stale) },
@@ -485,6 +549,8 @@ module MvccPassiveSequence {
       wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
       handed' = handed, err' = err,
+      walSeq' = if (restart) walSeq + 1 else walSeq,
+      genStart' = if (restart) genStart.put(walSeq + 1, wal.length()) else genStart,
     }
   }
 
@@ -521,6 +587,7 @@ module MvccPassiveSequence {
       clock' = clock, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
       nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, handed' = handed, err' = err,
+      UnchangedWal,
     }
   }
 
@@ -544,7 +611,7 @@ module MvccPassiveSequence {
       backfillFloor' = backfillFloor, nCk' = nCk,
       tx' = if (ck.owner == "") tx else tx.setBy(ck.owner, x => { ...x, pinned: false }),
       writes' = writes,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     }
   }
 
@@ -585,19 +652,19 @@ module MvccPassiveSequence {
                    ck.history.union(Set("cleanupPublished")) else ck.history },
       lastCommitted' = lastCommitted, llog' = llog, wal' = wal, nBackfill' = nBackfill,
       db' = db, dbMeta' = dbMeta, backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     }
   }
 
   action CheckpointBackfill: bool = {
-    val limit = Min(Pinned.map(t => tx.get(t).mark).union(Set(wal.length())))
+    val limit = Min(Pinned.map(t => EffMark(tx.get(t).mark, tx.get(t).seq)).union(Set(wal.length())))
     all {
       ck.pc == "published",
       Mode == "truncateFlagOn" implies Pinned == Set(),
       // \E to \in nBackfill..limit is false when the range is empty. "to" is
       // a built-in name in Quint, so the pick is named upTo.
       nBackfill <= limit,
-      nondet upTo = nBackfill.to(limit).oneOf()
+      nondet upTo = (if (ModelWalRestart and IsTruncate) Set(limit) else nBackfill.to(limit)).oneOf()
       all {
         db' = Vals.mapBy(k =>
                 if (FramesWith(k, nBackfill + 1, upTo) == Set()) db.get(k)
@@ -608,18 +675,38 @@ module MvccPassiveSequence {
       ck' = { ...ck, pc: "backfilled" },
       clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
       wal' = wal, durable' = durable, backfillFloor' = backfillFloor, nCk' = nCk,
-      tx' = tx, writes' = writes, handed' = handed, err' = err,
+      tx' = tx, writes' = writes, handed' = handed, err' = err, UnchangedWal,
     }
   }
 
-  action CheckpointTruncateLog: bool = all {
+  // TRUNCATE WAL checkpoint restart (restart_log, wal.rs:5246-5259): requires
+  // every frame backfilled and no pinned reader.
+  action CheckpointRestart: bool = all {
+    ModelWalRestart,
+    IsTruncate,
     ck.pc == "backfilled",
+    nBackfill == wal.length(),
+    Pinned == Set(),
+    ck' = { ...ck, pc: "restarted" },
+    walSeq' = if (wal.length() > genStart.get(walSeq)) walSeq + 1 else walSeq,
+    genStart' = if (wal.length() > genStart.get(walSeq)) genStart.put(walSeq + 1, wal.length())
+                else genStart,
+    clock' = clock, chain' = chain, lastCommitted' = lastCommitted, llog' = llog,
+    wal' = wal, nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
+    backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
+    handed' = handed, err' = err,
+  }
+
+  val AfterStamp: str = if (ModelWalRestart and IsTruncate) "sweep" else "idle"
+
+  action CheckpointTruncateLog: bool = all {
+    ck.pc == (if (ModelWalRestart and IsTruncate) "restarted" else "backfilled"),
     llog' = if (llog.forall(l => l.ts <= durable)) Set() else llog,
     ck' = { ...ck, pc: "truncated" },
     clock' = clock, chain' = chain, lastCommitted' = lastCommitted, wal' = wal,
     nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
     backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
-    handed' = handed, err' = err,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   pure def LastEvent(v: Version): int = if (v.e != Inf) v.e else v.b
@@ -633,14 +720,33 @@ module MvccPassiveSequence {
                    if (Resolved(LastEvent(v)) and LastEvent(v) <= ck.snap) { ...v, mat: ck.frame }
                    else v)
                else chain.get(k)),
-    ck' = { ...ck, pc: "idle", seqdel: Set(), pagerOwned: false },
+    ck' = { ...ck, pc: AfterStamp, seqdel: Set(), pagerOwned: false },
     clock' = clock, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
     nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable, nCk' = nCk,
-    tx' = tx, writes' = writes, handed' = handed, err' = err,
+    tx' = tx, writes' = writes, handed' = handed, err' = err, UnchangedWal,
+  }
+
+  // TRUNCATE Finalize: drop_unused_row_versions_unlink_empty_at(WalPos::STAGED),
+  // one GC pass over every sequence key.
+  action CheckpointFinalSweep: bool = all {
+    ModelWalRestart,
+    IsTruncate,
+    ck.pc == "sweep",
+    chain' = Vals.mapBy(k => GcChain(k)),
+    ck' = { ...ck, pc: "idle", seqdel: Set(), pagerOwned: false },
+    clock' = clock, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
+    nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
+    backfillFloor' = backfillFloor, nCk' = nCk, tx' = tx, writes' = writes,
+    handed' = handed, err' = err, UnchangedWal,
   }
 
   action CheckpointFail(at: str): bool = all {
-    CheckpointFailures or (Mode == "truncateFlagOn" and at == "published" and Pinned != Set()),
+    or {
+      CheckpointFailures,
+      Mode == "truncateFlagOn" and at == "published" and Pinned != Set(),
+      ModelWalRestart and Mode == "truncateFlagOn" and at == "backfilled" and
+        (nBackfill < wal.length() or Pinned != Set()),
+    },
     ck.pc == at,
     if (FixCleanupPublishes and at == "committed") ApplyCheckpointPublish("idle", true)
     else all {
@@ -656,19 +762,21 @@ module MvccPassiveSequence {
       tx' = if (not(ck.pagerOwned) or ck.owner == "") tx
               else tx.setBy(ck.owner, x => { ...x, pinned: false }),
       writes' = writes,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     },
   }
 
   val RemovedRowNeeded: bool = ck.purged.exists(v => Registered.exists(t => {
     val b = if (tx.get(t).outerB != 0) tx.get(t).outerB else tx.get(t).b
     val mark = if (tx.get(t).outerB != 0) tx.get(t).outerMark else tx.get(t).mark
+    val seq = if (tx.get(t).outerB != 0) tx.get(t).outerSeq else tx.get(t).seq
+    val effMark = EffMark(mark, seq)
     and {
       tx.get(t).pc == "active" or tx.get(t).outerB != 0,
       v.b != 0, Resolved(v.b), v.b < b, b < v.e,
       Current(OracleRows(b)) == v.k,
-      not(BtreeAt(v.k, mark)),
-      not(PresentFor(v.k, b, mark)),
+      not(BtreeAt(v.k, effMark)),
+      not(PresentFor(v.k, b, effMark)),
     }
   }))
 
@@ -699,16 +807,19 @@ module MvccPassiveSequence {
     },
   }
 
-  action Gc(k: int): bool = {
+  def GcChain(k: int): Set[Version] =
     val afterRule2 = chain.get(k).filter(v => not(Rule2(v)))
-    val after = if (Rule3(afterRule2)) Set() else afterRule2
+    if (Rule3(afterRule2)) Set() else afterRule2
+
+  action Gc(k: int): bool = {
+    val after = GcChain(k)
     all {
       after != chain.get(k),
       chain' = chain.set(k, after),
       clock' = clock, lastCommitted' = lastCommitted, llog' = llog, wal' = wal,
       nBackfill' = nBackfill, db' = db, dbMeta' = dbMeta, durable' = durable,
       backfillFloor' = backfillFloor, ck' = ck, nCk' = nCk, tx' = tx, writes' = writes,
-      handed' = handed, err' = err,
+      handed' = handed, err' = err, UnchangedWal,
     }
   }
 
@@ -731,7 +842,7 @@ module MvccPassiveSequence {
       TxCommit(t, ckNow),
       TxFinish(t),
     },
-    nondet at = Set("collect", "beginPager", "compact", "compacted", "committed", "published", "backfilled", "truncated").oneOf()
+    nondet at = Set("collect", "beginPager", "compact", "compacted", "committed", "published", "backfilled", "restarted", "truncated", "sweep").oneOf()
     CheckpointFail(at),
     CheckpointStart,
     CheckpointCollect,
@@ -740,8 +851,10 @@ module MvccPassiveSequence {
     CheckpointCommit,
     CheckpointPublish,
     CheckpointBackfill,
+    CheckpointRestart,
     CheckpointTruncateLog,
     CheckpointStamp,
+    CheckpointFinalSweep,
     nondet k = Vals.oneOf()
     Gc(k),
   }
@@ -786,11 +899,19 @@ module MvccPassiveSequence {
       Vals.forall(k => chain.get(k).forall(v =>
         (Resolved(LastEvent(v)) and LastEvent(v) <= durable) implies v.mat != 0))
 
+  // No pinned connection holds a read mark from an older WAL generation.
+  val NoReaderCrossesRestart: bool =
+    Pinned.forall(t =>
+      tx.get(t).seq == walSeq and (tx.get(t).outerB != 0 implies tx.get(t).outerSeq == walSeq))
+
   val TypeOK: bool = and {
     ck.pc == "committed" implies ck.frame > 0,
     ck.pagerOwned == Set("compact", "compacted").contains(ck.pc),
     clock.in(0.to(MaxTs + MaxCheckpoints)),
     nBackfill.in(0.to(wal.length())),
+    walSeq.in(0.to(wal.length())),
+    genStart.keys() == 0.to(walSeq),
+    Txs.forall(t => tx.get(t).seq <= walSeq and tx.get(t).outerSeq <= walSeq),
     wal.length() <= MaxCheckpoints,
     durable <= lastCommitted,
     Vals.forall(k => chain.get(k).forall(v => and {
@@ -806,6 +927,10 @@ module MvccPassiveSequence {
   val Safety: bool = and {
     TypeOK, ReadsCorrect, CompactionKeepsCurrent, UniqueValues, RecoveryCorrect, NoStrandedVersions,
   }
+
+  val NeverRestart: bool = walSeq == 0
+  val NeverReadAfterRestart: bool = not(ck.history.contains("readAfterRestart"))
+  val NeverNextvalAfterRestart: bool = not(ck.history.contains("nextvalAfterRestart"))
 
   val NeverCleanupPublishes: bool = not(ck.history.contains("cleanupPublished"))
 

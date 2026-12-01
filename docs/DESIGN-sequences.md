@@ -116,6 +116,57 @@ states:
 - `NeverRecoversAfterCompaction`: a crash replays log records on top of a
   B-tree with a compaction delete.
 
+## WAL restart
+
+`ModelWalRestart` adds WAL generation tracking (`walSeq`, `genStart`, `seq`,
+`outerSeq`, and `EffMark`), restart-for-write in `CheckpointBeginPager`, the
+TRUNCATE WAL restart in `CheckpointRestart`, and the TRUNCATE final GC sweep in
+`CheckpointFinalSweep` (`MvccPassiveSequence.qnt`, matching `DESIGN-rows.md`,
+"WAL restart"). With `ModelWalRestart = false`, every earlier configuration
+keeps its exact state graph.
+
+In mode T (`Mode = "truncateFlagOn"`), an open reader before `CheckpointRestart`
+already triggers the known inline compaction read failure (`truncateFlagOn`) and
+Busy-before-stamp failure (`truncateFlagOnStranded`). To check the successful
+TRUNCATE restart path in isolation, `TruncateNoActiveReader = true` keeps
+`Registered` empty from `CheckpointStart` through `CheckpointRestart`. After
+`CheckpointRestart` increments `walSeq`, new connections can begin during
+`restarted`, `truncated`, `sweep`, or `idle`, because flag-on `begin_tx` does
+not take `blocking_checkpoint_lock`. `CheckpointBackfill` copies all frames in
+TRUNCATE modes when `ModelWalRestart` is true. `CheckpointFinalSweep` then runs GC across every sequence key with the
+`WalPos::STAGED` floor (`GcFloor`). When no connection is open, that sweep drops
+the last current version from the version store.
+
+The restart configurations check `NoReaderCrossesRestart` in addition to the six
+main invariants (`TypeOK`, `ReadsCorrect`, `CompactionKeepsCurrent`,
+`UniqueValues`, `RecoveryCorrect`, `NoStrandedVersions`). Two reachability
+witnesses check that an ordinary sequence operation observes a persisted value
+from the B-tree after a generation change (`seq > 0`, non-zero value matching
+the oracle, and no visible version in `chain`):
+
+- `NeverReadAfterRestart`: `TxRead` observes the persisted sequence value after
+  a WAL restart.
+- `NeverNextvalAfterRestart`: `TxNextval` observes the persisted sequence value
+  after a WAL restart and computes the next value.
+
+Results (4 TLC workers, `CheckpointOwnerReaders = false` for the restart
+profiles, `main` unchanged as the passive control with `ModelWalRestart = false`):
+
+| Module | Mode and bounds | Result | Distinct states | Time |
+|---|---|---|---|---|
+| `main` (regression control) | `passive`, `MaxVal = 2`, 2 txs, `MaxTs = 6`, 2 passes, `CheckpointOwnerReaders = true` | No error | 1,407,267 | 29 s |
+| `restartTruncate` | `truncateFlagOn`, `TruncateNoActiveReader = true`, `MaxVal = 3`, 2 txs, `MaxTs = 8`, 2 passes | No error | 1,214,763 | 32 s |
+| `restartPassive` (passive restart control) | `passive`, `MaxVal = 3`, 2 txs, `MaxTs = 7`, 2 passes | No error | 1,184,777 | 27 s |
+| `reachRestartTruncateRead` | Same as `restartTruncate` | `NeverReadAfterRestart` fails | 25,076 | 5 s |
+| `reachRestartTruncateNextval` | Same as `restartTruncate` | `NeverNextvalAfterRestart` fails | 24,361 | 6 s |
+| `reachRestartPassiveRead` | Same as `restartPassive` | `NeverReadAfterRestart` fails | 1,010,778 | 18 s |
+| `reachRestartPassiveNextval` | Same as `restartPassive` | `NeverNextvalAfterRestart` fails | 1,016,464 | 18 s |
+
+Left out on this path: active readers before `CheckpointRestart` in mode T
+(already covered by `truncateFlagOn` and `truncateFlagOnStranded`), failed
+restarts or crashes inside a restart, descending or `setval` restart variants,
+and trace replay on the engine.
+
 ## Findings
 
 1. A `setval` that commits during a passive checkpoint can lose the current

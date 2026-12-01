@@ -95,11 +95,13 @@ open reader, checkpoint passes that stop before they complete, and mode T.
   (`PagerPinsWithoutGate`), and its gate-first fix is that flag off with
   `CheckpointFailures` on (`blockingPagerPinGateFirst`). The steps of the
   reparse, the raw WAL API and `wal_insert_begin` sessions are not modeled.
-- Mode T (flag on plus `PRAGMA wal_checkpoint(TRUNCATE)`) is only partly
-  modeled. WAL restart and the blocking final GC sweep are not in the specs.
-  The schema spec splits the mode T publish into four steps, and readers
-  prepare, begin, open and read between them (`DESIGN-schema.md`, "Readers
-  between the publish steps").
+- Mode T (flag on plus `PRAGMA wal_checkpoint(TRUNCATE)`) is partly modeled.
+  The row spec and the sequence spec (for the successful no-active-reader path)
+  model WAL restart and the blocking final GC sweep (`DESIGN-rows.md`,
+  `DESIGN-sequences.md`). The schema spec still omits WAL restart and the final
+  GC sweep, and splits the mode T publish into four steps so readers prepare,
+  begin, open and read between them (`DESIGN-schema.md`, "Readers between the
+  publish steps").
 - Index rows in modes B and T, index DDL, unique indexes and more than one
   row. The index spec covers one row and one index in mode P
   (`DESIGN-indexes.md`).
@@ -108,8 +110,10 @@ open reader, checkpoint passes that stop before they complete, and mode T.
   is one atomic step. `MvccGroupCommit.qnt` models it alone, with no
   checkpoint and no readers.
 - Real cursor scans. The model reads one key in one step.
-- The WAL restart of mode T and `backfill_floor` across it. The row spec
-  models the B restart inside the atomic B pass, in counted frames.
+- The WAL restart of mode T in the schema spec, and failed restarts in the
+  sequence spec. The row spec models the B restart inside the atomic B pass, in
+  counted frames, and models modes P and T restarts behind `ModelWalRestart`.
+  The sequence spec models successful P and T restarts behind `ModelWalRestart`.
 - `cleanup_dropped_commit` on the non-group path. `MvccGroupCommit.qnt`
   models it on the group path.
 - The statement retry loop.

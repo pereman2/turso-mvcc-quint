@@ -26,7 +26,9 @@ module main {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -52,7 +54,9 @@ module blockingNoPurge {
     GuardSkipCycle = true,
     GuardBlockingPurge = false,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -78,7 +82,9 @@ module blocking {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -104,7 +110,9 @@ module cycle {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -131,7 +139,9 @@ module deleteTsSnapshot {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "snapshot"
+    DeleteTsRule = "snapshot",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -157,7 +167,9 @@ module descending {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -184,7 +196,9 @@ module noDeferDeletes {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -211,7 +225,9 @@ module noSkipCycle {
     GuardSkipCycle = false,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -238,7 +254,9 @@ module noWatermarkDirection {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -265,7 +283,9 @@ module setvalFixed {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = true,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -292,7 +312,9 @@ module setvalRace {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -318,7 +340,9 @@ module truncateFlagOn {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -344,7 +368,9 @@ module truncateFlagOnStranded {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -370,7 +396,9 @@ module reachTruncateBusy {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -396,7 +424,9 @@ module reachPurgeBeforeBusy {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -422,7 +452,9 @@ module ownCheckpoint {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -448,7 +480,9 @@ module refuseCheckpointOwner {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -474,7 +508,9 @@ module reachAutoCheckpointOwner {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -500,7 +536,9 @@ module rustFix {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -526,7 +564,9 @@ module rustFixOwner {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -552,7 +592,9 @@ module rustFixTruncate {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
 
@@ -578,6 +620,184 @@ module reachCleanupPublish {
     GuardSkipCycle = true,
     GuardBlockingPurge = true,
     FixStampSnapshotVersion = false,
-    DeleteTsRule = "clock"
+    DeleteTsRule = "clock",
+    ModelWalRestart = false,
+    TruncateNoActiveReader = false
+  ).* from "./MvccPassiveSequence"
+}
+
+
+// Expect no error: successful mode T TRUNCATE with no active reader through
+// CheckpointRestart, WAL generation change, and final GC sweep.
+// Invariants: TypeOK ReadsCorrect CompactionKeepsCurrent UniqueValues RecoveryCorrect NoStrandedVersions NoReaderCrossesRestart
+module restartTruncate {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 8,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "truncateFlagOn",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = true
+  ).* from "./MvccPassiveSequence"
+}
+
+// Expect no error: passive control with WAL restart-for-write in CheckpointBeginPager.
+// Invariants: TypeOK ReadsCorrect CompactionKeepsCurrent UniqueValues RecoveryCorrect NoStrandedVersions NoReaderCrossesRestart
+module restartPassive {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 7,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "passive",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = false
+  ).* from "./MvccPassiveSequence"
+}
+
+// Expect NeverReadAfterRestart to fail: after a successful TRUNCATE WAL restart
+// and sweep, TxRead observes the persisted sequence value from the B-tree.
+// Invariants: NeverReadAfterRestart
+module reachRestartTruncateRead {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 8,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "truncateFlagOn",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = true
+  ).* from "./MvccPassiveSequence"
+}
+
+// Expect NeverNextvalAfterRestart to fail: after a successful TRUNCATE WAL restart
+// and sweep, TxNextval observes the persisted sequence value from the B-tree and
+// computes the next value.
+// Invariants: NeverNextvalAfterRestart
+module reachRestartTruncateNextval {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 8,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "truncateFlagOn",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = true
+  ).* from "./MvccPassiveSequence"
+}
+
+// Expect NeverReadAfterRestart to fail: after a passive restart-for-write,
+// TxRead observes the persisted sequence value from the B-tree.
+// Invariants: NeverReadAfterRestart
+module reachRestartPassiveRead {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 7,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "passive",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = false
+  ).* from "./MvccPassiveSequence"
+}
+
+// Expect NeverNextvalAfterRestart to fail: after a passive restart-for-write,
+// TxNextval observes the persisted sequence value from the B-tree and computes
+// the next value.
+// Invariants: NeverNextvalAfterRestart
+module reachRestartPassiveNextval {
+  import MvccPassiveSequence(
+    MaxVal = 3,
+    Txs = Set("t1", "t2"),
+    MaxTs = 7,
+    CheckpointOwnerReaders = false,
+    FixRefuseCheckpointOwner = true,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Ascending = true,
+    Cycle = false,
+    WithSetval = false,
+    Mode = "passive",
+    GuardWatermarkFollowsDirection = true,
+    GuardDeferDeletes = true,
+    GuardSkipCycle = true,
+    GuardBlockingPurge = true,
+    FixStampSnapshotVersion = false,
+    DeleteTsRule = "clock",
+    ModelWalRestart = true,
+    TruncateNoActiveReader = false
   ).* from "./MvccPassiveSequence"
 }
