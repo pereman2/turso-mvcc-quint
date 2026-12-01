@@ -595,6 +595,8 @@ Results (4 workers, `MaxTs = 4`):
 | `reachBeginMidPublish` | `NeverBeginsMidPublish` fails | Fails, 9,569 distinct states |
 | `truncateNoRefreshRoot` | `OpenCorrect` fails | Fails, 31,630 distinct states |
 | `truncateTwoReaders` (2 readers, 1 pass, 1 page) | No error | No error, 22,911,262 distinct states (1,023 s) |
+| `truncateCatalog` (`CatalogReads = true`, `MaxTs = 3`, 2 passes) | No error | No error, 5,506,435 distinct states (117 s) |
+| `reachCatalogAfterTruncate` (`CatalogReads = true`, `MaxTs = 3`, 2 passes) | `NeverCatalogAfterTruncate` fails | Fails, 160,009 distinct states (8 s) |
 
 A reader that compiled before the schema step meets a negative root of a
 table that this pass created. `GuardRefreshRoot` maps it through the binding,
@@ -605,6 +607,16 @@ these bounds. Without `GuardRefreshRoot`, `OpenCorrect` fails
 (`truncateNoRefreshRoot`). The model merges R1 to R4 and S1 with S2. A
 split between R1 and R2 is not verified. The model keeps `Alters` off in mode
 T.
+
+`truncateCatalog` turns `CatalogReads` on in mode T at `MaxTs = 3` (2 tables,
+2 pages, 1 reader, 2 passes) and checks `CatalogReadsCorrect`,
+`CatalogNoTwoGenerations` and the other schema invariants. `RdState.afterTruncate`
+stays false outside mode T with `CatalogReads`, so existing configurations keep
+their state counts. `reachCatalogAfterTruncate` shows that a new ordinary reader prepares and
+begins after a successful TRUNCATE checkpoint finishes (`backfillFloor > 0`,
+`ck.pc == "idle"`, `not(inner)`). The reader then scans `sqlite_schema` and
+reads the checkpointed table row from the B-tree after `CheckpointFinish`
+drops its version chain.
 
 #### Readers between the publish steps
 

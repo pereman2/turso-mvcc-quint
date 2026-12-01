@@ -212,8 +212,10 @@ module MvccPassiveSchema {
   // pm: the WAL mark that page reads use. It equals mark with GuardFrozenMark.
   // unpinned: a checkpoint on this reader's connection ended its WAL read
   // lock (pager.rs:3474-3475). Its MVCC snapshot stays in txs.
+  // afterTruncate: in mode T with CatalogReads, the reader prepared after a
+  // finished TRUNCATE checkpoint and has not entered an inner transaction.
   type RdState = { pc: str, o: str, root: int, gen: int, cookie: int, mark: int, pm: int,
-                   b: int, tid: str, unpinned: bool }
+                   b: int, tid: str, unpinned: bool, afterTruncate: bool }
   // A writer's uncommitted row: n = its rowid (0 = idle), t = the table id of
   // its table, k = the cache key that gave the rowid.
   type Wr = { k: int, t: int, n: int }
@@ -341,7 +343,7 @@ module MvccPassiveSchema {
                             sch: Objs.mapBy(o => 0), dr: Set(), mark: 0 }
 
   pure val IdleRd: RdState = { pc: "idle", o: "none", root: 0, gen: 0, cookie: 0, mark: 0,
-                               pm: 0, b: 0, tid: "none", unpinned: false }
+                               pm: 0, b: 0, tid: "none", unpinned: false, afterTruncate: false }
 
   pure val IdleGc: GcState = { pc: "idle", at: 0, lwm: 0, idle: false, floor: 0 }
 
@@ -761,7 +763,9 @@ module MvccPassiveSchema {
     rd.get(r).pc == "idle",
     pub.get(o) != 0,
     rd' = rd.setBy(r, x => { ...x, pc: "prepared", o: o, root: pub.get(o), gen: gen,
-                             cookie: pubCookie }),
+                             cookie: pubCookie,
+                             afterTruncate: Mode == "truncateFlagOn" and CatalogReads
+                               and backfillFloor > 0 and ck.pc == "idle" }),
     UnchangedForReaders, seen' = seen.union(MidMark("prepare")), err' = err,
   }
 
@@ -804,7 +808,8 @@ module MvccPassiveSchema {
       }
       else all {
         clock' = clock + 1,
-        rd' = rd.setBy(r, x => { ...x, pc: "active", b: clock + 1 }),
+        rd' = rd.setBy(r, x => { ...x, pc: "active", b: clock + 1,
+                                 afterTruncate: x.afterTruncate and not(inner) }),
         // Mode T: the begin runs between two parts of the publish.
         seen' = if (MidPublish) seen.union(Set("BeginMidPublish")) else seen,
       },
@@ -994,7 +999,11 @@ module MvccPassiveSchema {
                    Set("CatalogGenerations") else Set())
           .union(if (Objs.exists(x => LiveAt(x, b) and not(CatStoreVisible(x, b))
                                       and BtreeAt(m).bcat.get(x) != 0))
-                   Set("CatalogFromBtree") else Set()),
+                   Set("CatalogFromBtree") else Set())
+          .union(if (Mode == "truncateFlagOn" and rd.get(r).afterTruncate
+                     and Objs.exists(x => LiveAt(x, b) and not(CatStoreVisible(x, b))
+                                          and BtreeAt(m).bcat.get(x) != 0))
+                   Set("CatalogAfterTruncate") else Set()),
       }
     },
     rd' = rd,
@@ -2220,6 +2229,9 @@ module MvccPassiveSchema {
   // A catalog scan returns a row from the B-tree because GC dropped its
   // versions from the version store.
   val NeverCatalogFromBtree: bool = not(seen.contains("CatalogFromBtree"))
+  // Mode T: a new ordinary reader started after a successful TRUNCATE
+  // checkpoint finished and scanned sqlite_schema from the B-tree.
+  val NeverCatalogAfterTruncate: bool = not(seen.contains("CatalogAfterTruncate"))
   // A row record carries the id -page: the table had its page at the commit.
   val NeverMapsPageId: bool =
     not(Objs.exists(o => ins.get(o).ts != 0 and ins.get(o).id != tid.get(o)))

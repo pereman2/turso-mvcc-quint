@@ -3957,6 +3957,124 @@ module truncateNoRefreshRoot {
   ).* from "./MvccPassiveSchema"
 }
 
+// Expect no error: mode T with catalog reads at small bounds. A reader scans
+// sqlite_schema through the dual cursor, including on a new reader after a
+// successful flag-on TRUNCATE checkpoint, and GC drops sqlite_schema versions.
+// Invariants: TypeOK ReadsCorrect OpenCorrect NoSharedOwner RecoveryCorrect PagesAccounted CookieNotBehind KindsMatch NoLiveDestroy SchemaRowCurrent StampsAtOrAfterBinding GcNeverRunsUnderNewerBinding NoLeakedPages CatalogReadsCorrect CatalogNoTwoGenerations
+module truncateCatalog {
+  import MvccPassiveSchema(
+    Objs = Set("t1", "t2"),
+    Pages = Set(2, 3),
+    Readers = Set("r1"),
+    MaxTs = 3,
+    FixPublishFailedCommit = false,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Indexes = Set(),
+    RowidCache = "off",
+    IdxTable = "t1",
+    Alters = false,
+    CatalogReads = true,
+    SyncObjectMap = false,
+    Mode = "truncateFlagOn",
+    TrackMidPublish = false,
+    CheckpointOwnerReaders = true,
+    GcSamplesFirst = false,
+    RowUpdates = false,
+    GuardMatCheck = true,
+    GuardCoversBegin = true,
+    GuardCoversEnd = true,
+    GuardRetireOnDestroy = true,
+    GuardBindingGcLwm = true,
+    GuardAllocRetiresStale = true,
+    GuardOpenFallback = true,
+    GuardBusyOnUnpublished = true,
+    GuardGenerationGate = true,
+    GuardCookieCheck = true,
+    GuardPatchKeepsEnd = true,
+    GuardEndedCreated = true,
+    GuardFreedOnly = true,
+    GuardRefreshRoot = true,
+    GuardCatalogGcFloor = true,
+    GuardCatalogGcLwm = true,
+    GuardFrozenMark = true,
+    GuardRootGcProtected = false,
+    GuardRowGcLwm = true,
+    GuardRowGcFloor = true,
+    GuardGcRechecksIdleLwm = true,
+    FixDisjointIds = true,
+    FixPersistIds = true,
+    FixHeaderCookieMax = true,
+    FixInnerTxChecks = true,
+    FixDdlRebases = true,
+    FixAlterPatch = true,
+    FixAlterRecovery = true,
+    FixRefuseCheckpointOwner = true,
+    FixPermanentLogId = false
+  ).* from "./MvccPassiveSchema"
+}
+
+// Expect NeverCatalogAfterTruncate to fail: in mode T a new ordinary reader
+// prepares and begins after a successful TRUNCATE checkpoint finishes, then
+// scans sqlite_schema and reads the checkpointed row from the B-tree.
+// Invariants: NeverCatalogAfterTruncate
+module reachCatalogAfterTruncate {
+  import MvccPassiveSchema(
+    Objs = Set("t1", "t2"),
+    Pages = Set(2, 3),
+    Readers = Set("r1"),
+    MaxTs = 3,
+    FixPublishFailedCommit = false,
+    FixStampAtPagerCommit = false,
+    FixCleanupPublishes = false,
+    CheckpointFailures = false,
+    MaxCheckpoints = 2,
+    Indexes = Set(),
+    RowidCache = "off",
+    IdxTable = "t1",
+    Alters = false,
+    CatalogReads = true,
+    SyncObjectMap = false,
+    Mode = "truncateFlagOn",
+    TrackMidPublish = false,
+    CheckpointOwnerReaders = true,
+    GcSamplesFirst = false,
+    RowUpdates = false,
+    GuardMatCheck = true,
+    GuardCoversBegin = true,
+    GuardCoversEnd = true,
+    GuardRetireOnDestroy = true,
+    GuardBindingGcLwm = true,
+    GuardAllocRetiresStale = true,
+    GuardOpenFallback = true,
+    GuardBusyOnUnpublished = true,
+    GuardGenerationGate = true,
+    GuardCookieCheck = true,
+    GuardPatchKeepsEnd = true,
+    GuardEndedCreated = true,
+    GuardFreedOnly = true,
+    GuardRefreshRoot = true,
+    GuardCatalogGcFloor = true,
+    GuardCatalogGcLwm = true,
+    GuardFrozenMark = true,
+    GuardRootGcProtected = false,
+    GuardRowGcLwm = true,
+    GuardRowGcFloor = true,
+    GuardGcRechecksIdleLwm = true,
+    FixDisjointIds = true,
+    FixPersistIds = true,
+    FixHeaderCookieMax = true,
+    FixInnerTxChecks = true,
+    FixDdlRebases = true,
+    FixAlterPatch = true,
+    FixAlterRecovery = true,
+    FixRefuseCheckpointOwner = true,
+    FixPermanentLogId = false
+  ).* from "./MvccPassiveSchema"
+}
+
 // Expect CatalogReadsCorrect to fail: a checkpoint runs on the connection of
 // an open reader at mark 0. The pager commit ends the reader's pin, the
 // backfill passes its mark, and its scan of sqlite_schema reads the new
