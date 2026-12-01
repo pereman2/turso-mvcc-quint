@@ -52,7 +52,7 @@ Turso main `172b828a9`. The repeated NORMAL crash profile uses `353713ec4`.
 |---|---|---|
 | `fs.dbMem`, `fs.metaMem` | `.db` in the page cache | A backfill writes here |
 | `fs.dbDisk`, `fs.metaDisk` | `.db` after fsync | `meta` is `persistent_tx_ts_max` |
-| `fs.wal` | `.db-wal` | During recovery between WAL truncate and fsync, `fs.wal` still holds the stable frames and the live WAL is empty |
+| `fs.wal` | `.db-wal` | Between WAL truncate and fsync, `fs.wal` still holds the stable frames and the live WAL is empty |
 | `fs.walDisk` | `.db-wal` after fsync | The count of durable frames. A crash chooses the live or stable WAL image (`walMemKept`) |
 | `fs.walBase`, `fs.nBackfill` | WAL coordination in memory | The ordered position of frame 0 in the current generation and the published count of backfilled frames |
 | `hist`, `floor` | none (ghost state) | Under NORMAL only. `hist(t)` is the committed rows after timestamp t. `floor` is the newest timestamp that a WAL sync made durable or an open recovered |
@@ -82,7 +82,7 @@ header, the frame has `ok = false`. Replay stops before the first such frame.
 | `CkSyncDb` | `checkpoint.rs:3330-3348` on `81efb0b7e` | Syncs the DB file and publishes the copied frame in one step |
 | `CkTruncLog` | `checkpoint.rs:3257-3279`, `logical_log.rs:1063-1100`, lock at `core/mvcc/persistent_storage/mod.rs:230` | Under the log lock: the decision, the truncate submit and the writer reset. The blocking kind clears the whole log (`clears_whole_logical_log`, line 1942). If one frame is above the snapshot, the flag-on kinds keep the log. The truncate only changes the live image |
 | `CkTruncDone` | `core/io/io_uring.rs:848` | Only with `AsyncLogTruncate`. The truncate completes later, and it can run after a newer append |
-| `CkTruncWal` | `checkpoint_state_machine.rs:3446` | The WAL truncate and its fsync, one step. The passive kind keeps the WAL |
+| `CkTruncWal`, `CkSyncWal` | `checkpoint.rs:3412-3436`, `wal.rs:5417-5454` on `04d100214b` | Submit the WAL truncate, then sync it. The passive kind skips both |
 | `CkGc` | `checkpoint.rs:2167-2217`, `3437-3449` on `81efb0b7e` | Stamps the write set with the WAL position, then applies GC to every chain. The backfill floor limits which stamped versions GC can drop. The GC batches are one step |
 | `CkFail` | `cleanup_after_external_io_error` (`checkpoint_state_machine.rs:1039-1075`) | See below |
 | `Crash` | none | Keeps fsynced data. A crash can drop an unsynced write, keep it, or tear it. During recovery, an unsynced WAL truncate can survive or leave the old WAL in place |
@@ -107,8 +107,8 @@ model gives most failures no other effect. These effects are modeled:
 - An async truncate that fails after the submit leaves the writer reset and
   the file unchanged.
 
-A failure between the WAL truncate and its fsync, and a failure inside the
-backfill, are not modeled.
+Power loss can interrupt WAL truncate before its fsync. I/O errors at that
+boundary and inside the backfill remain open.
 
 The three checkpoint kinds:
 
@@ -539,6 +539,46 @@ follow the tail Busy through reopen. They check the DB image, WAL,
 recovered row, checkpoint timestamp and zero logical-log replay. The
 state exploration still permits a crash before failure cleanup.
 See [the engine replay commands](../harness/repro/README.md#truncate-busy-recoverypatch).
+
+## Power loss after foreground WAL truncate
+
+On Turso main `04d100214b`, a TRUNCATE checkpoint syncs the DB file after
+a nonempty backfill and waits for logical-log truncate before WAL cleanup.
+`WalFile::truncate_log` submits the WAL truncate and then its fsync in
+separate steps (`checkpoint.rs:3375-3436`, `wal.rs:5417-5454`).
+`CkTruncWal` and `CkSyncWal` model those steps. At the boundary, power
+loss can keep the truncate or restore the previous synced WAL frames.
+The logical log still has its own crash choice.
+
+`ForegroundWalTruncateSafe` requires the synced DB image to contain the
+WAL's rows and metadata before the truncate can survive a crash. It
+also requires the old WAL image to be durable. The `main` and
+`mainPassive` profiles check it with one key, up to three commits,
+two checkpoints, one failure and one crash. The flag-off profiles
+`fullFailedTruncate` and `normalFailedTruncate` also check it after
+earlier Busy exits, with up to two commits, three checkpoints, two
+failures and one crash. TLC visited 144,154, 254,825, 51,024 and 86,294
+distinct states, respectively, and found no violation.
+
+The two reachability profiles each find a successful NORMAL reopen
+after a crash at this boundary, with one commit and one pass. The six
+directed runs cover both WAL images under FULL and NORMAL. The retained
+WAL supplies a valid recovery input even with an empty logical log.
+With the WAL gone, the DB alone supplies row 1 at timestamp 1, and
+replay skips any retained log record at that timestamp. The model
+folds startup cleanup of a WAL with zero committed frames into the
+open (`mod.rs:9181-9191,9239-9248` on the same revision).
+
+Turso's `test_checkpoint_truncates_wal_last` passed on `04d100214b`.
+It checks foreground file order. The six replays inject power loss in
+Quint.
+
+```sh
+cd specs
+make check variants SPECS=MvccRecovery ONLY="main mainPassive fullFailedTruncate normalFailedTruncate reachReopenAfterCkSyncWalKept reachReopenAfterCkSyncWalGone"
+quint test RecoveryTests.qnt --main recoveryFullFailedTruncateTests --max-samples 1
+quint test RecoveryTests.qnt --main recoveryNormalFailedTruncateTests --max-samples 1
+```
 
 ## Crashes at each recovery step
 

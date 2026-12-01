@@ -25,8 +25,8 @@
  *                 page cache (dbMem) and the fsynced copy (dbDisk) differ
  *                 between a backfill and its fsync.
  *   WAL           Frames written by checkpoints. walDisk counts the frames
- *                 that an fsync made durable. Recovery can stop between
- *                 truncating and syncing the WAL.
+ *                 that an fsync made durable. A crash can interrupt a
+ *                 checkpoint or recovery between WAL truncate and sync.
  *   Logical log   A header (None, Valid or Invalid) and one frame for each
  *                 commit. `file` is what the OS shows, `disk` is what an
  *                 fsync made durable. A frame that recovery cannot chain to
@@ -45,7 +45,7 @@
  *                WAL frame), Publish (durable_txid_max advances), Backfill,
  *                SyncDb, TruncLog (locked decision, writer reset and
  *                truncate submit), TruncDone (only for an async backend),
- *                TruncWal, Gc.
+ *                TruncWal, SyncWal (for TRUNCATE), Gc.
  *   Reader       NextWithReader lets one user reader pin the DB file or WAL,
  *                register a logical snapshot, and release both on end.
  *                NextWithPagerPin covers a direct pager pin in blocking mode.
@@ -310,7 +310,9 @@ module MvccRecovery {
     "CrashAtSyncDbDropped" -> "ReopenAfterSyncDbDropped", "CrashAtHeader" -> "ReopenAfterHeader",
     "CrashAtFsyncLog" -> "ReopenAfterFsyncLog", "CrashAtFsyncLogTorn" -> "ReopenAfterFsyncLogTorn",
     "CrashAtTruncWal" -> "ReopenAfterTruncWal", "CrashAtSyncWalKept" -> "ReopenAfterSyncWalKept",
-    "CrashAtSyncWalGone" -> "ReopenAfterSyncWalGone", "CrashAtReplay" -> "ReopenAfterReplay")
+    "CrashAtSyncWalGone" -> "ReopenAfterSyncWalGone", "CrashAtReplay" -> "ReopenAfterReplay",
+    "CrashAtCkSyncWalKept" -> "ReopenAfterCkSyncWalKept",
+    "CrashAtCkSyncWalGone" -> "ReopenAfterCkSyncWalGone")
 
   val normal: bool = SyncMode == "normal"
   pure def maxI(a: int, b: int): int = if (a > b) a else b
@@ -697,13 +699,23 @@ module MvccRecovery {
     }
   }
 
-  // The WAL truncate and its fsync, merged. The passive kind keeps the WAL.
+  // Keep the old frames until fsync so Crash can restore the durable WAL.
   action CkTruncWal = all {
     mode == "run",
     ck.pc == "truncwal",
+    ck' = { ...ck, pc: if (ck.kind == "passive") "gc" else "syncwal" },
+    hist' = hist, floor' = floor,
+    reader' = reader,
+    mode' = mode, flag' = flag, clock' = clock, truth' = truth, store' = store,
+    durable' = durable, lg' = lg, fs' = fs, cm' = cm, op' = op, cnt' = cnt,
+    leakSnap' = leakSnap, replayTop' = replayTop, seen' = seen,
+  }
+
+  action CkSyncWal = all {
+    mode == "run",
+    ck.pc == "syncwal",
     all {
-      fs' = if (ck.kind == "passive") fs
-            else { ...fs, wal: List(), walDisk: 0, walBase: walEnd + 1, nBackfill: 0 },
+      fs' = { ...fs, wal: List(), walDisk: 0, walBase: walEnd + 1, nBackfill: 0 },
       ck' = { ...ck, pc: "gc" },
       hist' = hist, floor' = floor,
       reader' = reader,
@@ -793,7 +805,8 @@ module MvccRecovery {
     mode == "run" or mode == "open",
     cnt.crash < MaxCrashes,
     val cleanClose = mode == "run" and not(cm.on) and ck.pc == "idle" and not(readerHeld)
-    val walTruncatePending = op.pc == "syncwal"
+    val ckWalTruncatePending = ck.pc == "syncwal" and fs.wal.length() > 0
+    val walTruncatePending = op.pc == "syncwal" or ckWalTruncatePending
     val writeOpen = cm.on and not(hasFrame(lg.disk, cm.rec))
     val tornHdr = logPick == "torn" and ((writeOpen and cm.hdr) or lg.hdrFlight)
     val frames = if (logPick == "mem") lg.file
@@ -817,7 +830,9 @@ module MvccRecovery {
     // crash drops the copied pages. syncwal splits on whether the WAL frames
     // survive the unsynced truncate. fsynclogTorn tears the fresh header.
     val crashAt =
-      if (mode != "open") "other"
+      if (ckWalTruncatePending)
+        (if (wal2.length() > 0) "CrashAtCkSyncWalKept" else "CrashAtCkSyncWalGone")
+      else if (mode != "open") "other"
       else if (op.pc == "syncdb")
         (if (not(dbMemKept) and (fs.dbMem != fs.dbDisk or fs.metaMem != fs.metaDisk))
            "CrashAtSyncDbDropped" else "CrashAtSyncDb")
@@ -830,7 +845,7 @@ module MvccRecovery {
                  and Set("truncwait", "truncwal").contains(ck.pc) and hd == "None")
                Set("CrashBlockingTruncWal") else Set())
       .union(if (cleanClose) Set("CleanClose") else Set())
-      .union(if (fs.wal.length() > 0 and hd == "None") Set("WalFramesNoLog") else Set())
+      .union(if (wal2.length() > 0 and hd == "None") Set("WalFramesNoLog") else Set())
       .union(if (normal and logPick == "disk"
                  and (lostAcked or (not(walTruncatePending) and wal2.length() < fs.wal.length())))
                Set("LostUnsynced") else Set())
@@ -887,7 +902,7 @@ module MvccRecovery {
   }
 
   // The tag of an open that finishes with the committed rows after a crash
-  // that interrupted recovery.
+  // at a tracked persistence boundary.
   def reopenTags(rb: Rebuild): Set[str] =
     if (ReopenAfter.keys().contains(op.crash) and rebuildReads(rb, Keys) == truth)
       Set(ReopenAfter.get(op.crash))
@@ -1050,6 +1065,7 @@ module MvccRecovery {
     nondet eraseNew = Bool.oneOf()
     CkTruncDone(eraseNew),
     CkTruncWal,
+    CkSyncWal,
     CkFail,
     nondet logPick = Set("disk", "mem", "torn").oneOf()
     nondet dbMemKept = Bool.oneOf()
@@ -1120,6 +1136,14 @@ module MvccRecovery {
     ck.kind == "blocking",
     fs.nBackfill <= ck.copiedThrough and ck.copiedThrough <= fs.wal.length(),
     ck.copiedThrough > fs.nBackfill implies fs.walDisk == fs.wal.length(),
+  }
+
+  val ForegroundWalTruncateSafe: bool = ck.pc == "syncwal" implies all {
+    fs.walDisk == fs.wal.length(),
+    fs.dbDisk == fs.dbMem,
+    fs.metaDisk == fs.metaMem,
+    applyFrames(fs.dbDisk, fs.wal) == fs.dbDisk,
+    lastMeta(fs.metaDisk, fs.wal) == fs.metaDisk,
   }
 
   // Every open the user can pick that succeeds gives the committed rows.
@@ -1282,6 +1306,8 @@ module MvccRecovery {
   val NeverReopenAfterSyncWalKept: bool = not(seen.contains("ReopenAfterSyncWalKept"))
   val NeverReopenAfterSyncWalGone: bool = not(seen.contains("ReopenAfterSyncWalGone"))
   val NeverReopenAfterReplay: bool = not(seen.contains("ReopenAfterReplay"))
+  val NeverReopenAfterCkSyncWalKept: bool = not(seen.contains("ReopenAfterCkSyncWalKept"))
+  val NeverReopenAfterCkSyncWalGone: bool = not(seen.contains("ReopenAfterCkSyncWalGone"))
   // An async truncate erases a newer append.
   val NeverAppendErased: bool = not(seen.contains("AppendErased"))
   // A log truncate fails after the writer restarted its CRC.

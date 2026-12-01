@@ -8,7 +8,7 @@
 // step from the pager commit to the WAL truncate. OpenSucceeds and NoLeak
 // fail in the code today: see issue7480, issue9749, leadA, leadB, idea2 and
 // idea2Passive.
-// Invariants: TypeOK RecoveryCorrect
+// Invariants: TypeOK RecoveryCorrect ForegroundWalTruncateSafe
 module main {
   import MvccRecovery(
     Keys = Set("a"),
@@ -36,7 +36,7 @@ module main {
 }
 
 // Expect no error: as main, but the first process runs with the passive flag on.
-// Invariants: TypeOK RecoveryCorrect
+// Invariants: TypeOK RecoveryCorrect ForegroundWalTruncateSafe
 module mainPassive {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1839,7 +1839,7 @@ module normalPartialBackfill {
 }
 
 // Expect no error under FULL when a pager-only pin makes TRUNCATE fail.
-// Invariants: TypeOK RecoveryCorrect DbFileReadsCorrect OpenSucceeds ReaderPinCorrect ReaderLifecycleCorrect BusyBackfillCorrect
+// Invariants: TypeOK RecoveryCorrect DbFileReadsCorrect OpenSucceeds ReaderPinCorrect ReaderLifecycleCorrect BusyBackfillCorrect ForegroundWalTruncateSafe
 module fullFailedTruncate {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1874,10 +1874,11 @@ module fullFailedTruncate {
   val ReaderPinCorrect = Recovery::ReaderPinCorrect
   val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
   val BusyBackfillCorrect = Recovery::BusyBackfillCorrect
+  val ForegroundWalTruncateSafe = Recovery::ForegroundWalTruncateSafe
 }
 
 // Expect no error under NORMAL when a pager-only pin makes TRUNCATE fail.
-// Invariants: TypeOK RunCorrect NormalPrefix NormalRecoveryStable DbFileReadsCorrect OpenSucceeds ReaderPinCorrect ReaderLifecycleCorrect BusyBackfillCorrect
+// Invariants: TypeOK RunCorrect NormalPrefixAtClock NormalRecoveryStable DbFileReadsCorrect OpenSucceeds ReaderPinCorrect ReaderLifecycleCorrect BusyBackfillCorrect ForegroundWalTruncateSafe
 module normalFailedTruncate {
   import MvccRecovery(
     Keys = Set("a"),
@@ -1915,6 +1916,7 @@ module normalFailedTruncate {
   val ReaderPinCorrect = Recovery::ReaderPinCorrect
   val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
   val BusyBackfillCorrect = Recovery::BusyBackfillCorrect
+  val ForegroundWalTruncateSafe = Recovery::ForegroundWalTruncateSafe
 }
 
 // Expect no error under FULL with a user reader and passive checkpoint.
@@ -2717,4 +2719,62 @@ module reachSplitFloorGc {
   val ReaderPinCorrect = Recovery::ReaderPinCorrect
   val NeverSplitFloorGc = Recovery::NeverSplitFloorGc
   val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
+}
+
+// Expect NeverReopenAfterCkSyncWalKept to fail: the old WAL survives after a foreground
+// TRUNCATE under NORMAL, and open recovers the committed row.
+// Invariants: NeverReopenAfterCkSyncWalKept
+module reachReopenAfterCkSyncWalKept {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 1,
+    MaxCheckpoints = 1,
+    MaxCrashes = 1,
+    MaxFails = 0,
+    InitFlag = false,
+    OpenFlags = Set(false),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("blocking"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect NeverReopenAfterCkSyncWalGone to fail: the WAL stays empty after a foreground
+// TRUNCATE under NORMAL, and open recovers the committed row.
+// Invariants: NeverReopenAfterCkSyncWalGone
+module reachReopenAfterCkSyncWalGone {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 1,
+    MaxCheckpoints = 1,
+    MaxCrashes = 1,
+    MaxFails = 0,
+    InitFlag = false,
+    OpenFlags = Set(false),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("blocking"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
 }

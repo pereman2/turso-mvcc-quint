@@ -36,6 +36,7 @@ module recoveryFullTests {
       .then(CkSyncDb)
       .then(CkTruncLog)
       .then(CkTruncWal)
+      .then(CkSyncWal)
       .then(CkGc)
       .expect(lg.file.length() == 0 and lg.disk.length() == 1 and fs.metaDisk == 1)
 
@@ -403,7 +404,7 @@ module recoveryFullReaderTests {
   run readerPinsAfterBlockingCheckpointTest =
     beginBlockingCheckpointAfterReader
       .then(CkCommit)
-      .then(CkBackfill.then(finishCheckpoint))
+      .then(CkBackfill.then(CkTruncLog).then(CkTruncWal).then(CkSyncWal).then(CkGc))
       .then(ReaderPin)
       .expect(not(flag) and cnt.ck == 1 and ck.pc == "idle" and reader.phase == "pinned")
 }
@@ -510,6 +511,38 @@ module recoveryFailedTruncate {
       and fs.metaDisk == expected and fs.dbDisk.get("a") == expected and fs.wal.length() == 0
       and reads.get("a") == expected)
 
+  action beforeForegroundWalSync =
+    Init
+      .then(commit)
+      .then(writeCheckpoint)
+      .then(CkBackfill).then(CkSyncDb).then(CkTruncLog).then(CkTruncWal)
+      .expect(ck.pc == "syncwal" and fs.walDisk == 1 and fs.metaDisk == 1
+        and fs.dbDisk.get("a") == 1 and lg.file.length() == 0 and ForegroundWalTruncateSafe)
+
+  action foregroundWalKept =
+    beforeForegroundWalSync
+      .then(Crash("mem", false, false))
+      .expect(fs.wal.length() == 1 and lg.hdisk == "None" and fs.metaDisk == 1
+        and not(NeverWalFramesNoLog))
+      .then(finishOpen(1))
+      .expect(not(NeverReopenAfterCkSyncWalKept))
+
+  action foregroundWalGone =
+    beforeForegroundWalSync
+      .then(Crash("disk", false, true))
+      .expect(fs.wal.length() == 0 and fs.metaDisk == 1
+        and lg.disk.length() == (if (normal) 0 else 1))
+      .then(OpenStart(false))
+      .expect(mode == "run" and clock == 1 and reads.get("a") == 1
+        and replayTop == 0 and store.get("a") == Set() and not(NeverReopenAfterCkSyncWalGone))
+
+  action foregroundBothTruncatesKept =
+    beforeForegroundWalSync
+      .then(Crash("mem", false, true))
+      .expect(fs.wal.length() == 0 and lg.hdisk == "None" and NeverWalFramesNoLog)
+      .then(OpenStart(false))
+      .expect(mode == "run" and clock == 1 and reads.get("a") == 1)
+
   action slotZeroBusy =
     Init
       .then(PagerPin)
@@ -564,7 +597,8 @@ module recoveryFailedTruncate {
       .then(ReaderEnd)
       .then(CkBegin("blocking"))
       .expect(not(ck.nonempty))
-      .then(CkCommit.then(CkBackfill).then(CkSyncDb).then(CkTruncLog).then(CkTruncWal).then(CkGc))
+      .then(CkCommit.then(CkBackfill).then(CkSyncDb).then(CkTruncLog)
+        .then(CkTruncWal).then(CkSyncWal).then(CkGc))
       .expect(ck == ckIdle and fs.metaDisk == 2 and fs.dbDisk.get("a") == 2
         and fs.wal.length() == 0 and fs.nBackfill == 0 and lg.file.length() == 0
         and reads.get("a") == 2)
@@ -594,6 +628,9 @@ module recoveryFullFailedTruncateTests {
   run reopenWithCopyKeptTest = reopenWithCopyKept
   run retryTest = retry
   run tailPinTest = tailPin
+  run foregroundWalKeptTest = foregroundWalKept
+  run foregroundWalGoneTest = foregroundWalGone
+  run foregroundBothTruncatesKeptTest = foregroundBothTruncatesKept
 }
 
 module recoveryNormalFailedTruncateTests {
@@ -603,6 +640,9 @@ module recoveryNormalFailedTruncateTests {
   run reopenWithCopyKeptTest = reopenWithCopyKept
   run retryTest = retry
   run tailPinTest = tailPin
+  run foregroundWalKeptTest = foregroundWalKept
+  run foregroundWalGoneTest = foregroundWalGone
+  run foregroundBothTruncatesKeptTest = foregroundBothTruncatesKept
 }
 
 // GC Rule 3 with two keys whose current versions sit on either side of the
