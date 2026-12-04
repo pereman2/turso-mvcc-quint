@@ -775,6 +775,37 @@ make variants SPECS=MvccRecovery ONLY="normalTwoCrashesSkip normalTwoCrashesSkip
 quint test RecoveryTests.qnt --main recoveryNormalTests --max-samples 1
 ```
 
+## The fix in turso: fsync the WAL before the log truncate
+
+`FixCkCommitSyncsWal` fsyncs the WAL in the pager commit of every NORMAL
+checkpoint. The Rust fix in [PR #13154](https://github.com/tursodatabase/turso/pull/13154)
+is narrower. A new checkpoint state, `SyncWal`, runs right before
+`TruncateLogicalLog` and fsyncs the WAL only if it is dirty. When the WAL
+checkpoint copied frames, its own fsync already cleared the dirty flag, so
+no extra fsync runs. `FixCkSyncsWalBeforeLogTrunc` models it with the action
+`CkSyncWalBeforeTruncLog`: in `trunclog`, if `walDisk` is behind the WAL,
+make the WAL durable and raise the NORMAL floor to its last meta row.
+`CkTruncLog` waits for that step. A crash between the two keeps the whole
+log.
+
+| Module | Result | States |
+|---|---|---:|
+| `normalWithReaderTwoKeysSyncBeforeTrunc` | No error | 543,685 |
+| `normalTwoCrashesSkipSyncBeforeTrunc` | No error | 698,974 |
+| `normalBackfillSkipSyncBeforeTrunc` | No error | 670,355 |
+| `reachWalSyncedBeforeTruncLog` | `NeverWalSyncedBeforeTruncLog` fails as expected | 912 |
+
+`normalWithReaderTwoKeys` (11,346 states) and `normalTwoCrashesSkip`
+(2,959 states) still fail `NormalPrefix` in the same run (2 workers,
+2026-12-04).
+
+```sh
+cd specs
+make variants SPECS=MvccRecovery ONLY="normalWithReaderTwoKeys normalWithReaderTwoKeysSyncBeforeTrunc \
+  normalTwoCrashesSkip normalTwoCrashesSkipSyncBeforeTrunc normalBackfillSkip \
+  normalBackfillSkipSyncBeforeTrunc reachWalSyncedBeforeTruncLog"
+```
+
 ## The commit point of a NORMAL open
 
 `NormalPrefix` accepts an open if its rows equal the rows of any commit

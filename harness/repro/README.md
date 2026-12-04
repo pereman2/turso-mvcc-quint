@@ -470,3 +470,9 @@ cargo test -p core_tester --test integration_tests probe_prefix -- --nocapture -
 
 The two tests that expect a correct recovery failed in 3 of 3 runs. The
 controls passed in 3 of 3 runs.
+
+On turso main `e5f2e916` (2026-12-04) the patch applies as is, and the two
+tests still fail. With the fix of
+[PR #13154](https://github.com/tursodatabase/turso/pull/13154) (the
+checkpoint fsyncs a dirty WAL before it truncates the log) all four tests
+pass. The PR has permanent forms of both failing tests.
