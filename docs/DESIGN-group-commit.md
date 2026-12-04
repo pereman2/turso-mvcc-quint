@@ -401,6 +401,35 @@ The Rust test `dropped_waiter_after_log_tx_releases_its_commit_dependents`
 panics in `remove_tx` on turso main `267e8754`, and passes with the one-line
 fix.
 
+## Rows of a Preparing transaction
+
+A reader that reads a row of a `Preparing` transaction takes a commit
+dependency on it and sees the row. The `Preparing` transaction can still
+roll back: its conflict check can fail, or its COMMIT can drop before its
+record is in the log. The reader then aborts at its own COMMIT with
+`CommitDependencyAborted`. On turso main `e5f2e9168`, `op_result_row` gives
+the row to the client before that, so the client has a row that never
+committed. A statement can also fail with a UNIQUE error on such a row.
+
+The spec gives each reader a flag `returned`: the statement gave its rows to
+the client. With `FixHoldRows` off, `Read` sets it at once. With the fix,
+`Read` sets it only when the reader has no dependency, and `ReaderEnd` sets
+it when the reader finishes. The invariant `ReturnedRowsNotRolledBack` says
+that a reader that gave its rows saw no transaction that rolled back.
+
+| Config | Fix | Result |
+|---|---|---|
+| `returnsRolledBackRows` | off (code today) | `ReturnedRowsNotRolledBack` fails (32 states) |
+| `holdRows` | on, two group transactions | no error (10,289 states) |
+| `holdRowsDirect` | on, the non-group path | no error (1,004 states) |
+
+The fix in the engine: `op_result_row` and `halt` wait while the
+transaction of the connection has a dependency that is not resolved
+(`FINDINGS.md` row 34, [PR #13169](https://github.com/tursodatabase/turso/pull/13169)). The trace replay (`harness/mbt_tests/group.rs`)
+runs the reader's `SELECT` to its end in the `Read` step. At a rev with the
+fix, that `SELECT` waits for the writer, so the replay must hold the
+statement and finish it in `ReaderEnd`.
+
 ## Not modeled
 
 The spec leaves out these parts:
