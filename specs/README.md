@@ -80,6 +80,12 @@ There are six specs in this folder.
   configuration has 3 transactions (2 FULL, 1 NORMAL) and 4 tickets. TLC
   explores 157,611 states in about 10 seconds on a Mac. It has no readers and no
   checkpoint. `DESIGN-group-commit.md` gives its configurations and results.
+- Foreign keys (`MvccForeignKey.qnt`): one parent row, child rows, snapshot
+  reads, the FK checks of a parent delete and a child insert, and the
+  write-write conflict at the statement and at COMMIT. `FixLockParent` is the
+  fix of issue #5955. The main configuration has 3 transactions and 2 child
+  rows (3,241 states). `DESIGN-foreign-keys.md` gives its configurations and
+  results.
 
 The row and sequence specs also model a checkpoint on the connection of an
 open reader, checkpoint passes that stop before they complete, and mode T.
