@@ -31,6 +31,7 @@ module main {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -59,6 +60,7 @@ module mainPassive {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -89,6 +91,7 @@ module fixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -117,6 +120,7 @@ module fixedPassive {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -147,6 +151,7 @@ module twoCrashes {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -177,6 +182,7 @@ module issue7480 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -205,6 +211,7 @@ module issue7480Fixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -234,6 +241,7 @@ module issue9749 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -262,6 +270,7 @@ module issue9749Fixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -293,6 +302,7 @@ module leadA {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -326,6 +336,7 @@ module leadB {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -355,6 +366,7 @@ module leadBStated {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -384,6 +396,7 @@ module leadBZeros {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -415,6 +428,7 @@ module idea1 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -446,6 +460,7 @@ module idea2 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -477,6 +492,7 @@ module idea2Passive {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -505,6 +521,7 @@ module idea2Fixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -533,6 +550,7 @@ module idea2PassiveFixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -565,6 +583,7 @@ module logTruncSplit {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -597,6 +616,7 @@ module logTruncError {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -627,6 +647,7 @@ module reachTruncWindow {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -656,6 +677,7 @@ module reachWalFramesNoLog {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -685,6 +707,7 @@ module reachInvalidHeaderWithWal {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -713,6 +736,7 @@ module reachCleanCloseWithWal {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -742,6 +766,7 @@ module reachFailAfterPublish {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -771,6 +796,7 @@ module reachFailAfterPublishFlagOn {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -801,6 +827,7 @@ module reachFailBeforePublish {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -830,6 +857,7 @@ module reachCommitInPublishWindow {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -859,6 +887,7 @@ module repairFixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -889,6 +918,7 @@ module repairFixedOpen {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -918,6 +948,7 @@ module repairFixedPassive {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -948,6 +979,7 @@ module repairFixedPassiveOpen {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -977,6 +1009,7 @@ module repairIssue7480 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1006,6 +1039,7 @@ module repairIssue9749 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1037,6 +1071,7 @@ module repairLeadBZeros {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1066,6 +1101,7 @@ module repairIdea2 {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1095,6 +1131,7 @@ module repairIdea2Passive {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1123,6 +1160,7 @@ module reachReplayMany {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1152,6 +1190,7 @@ module reachCkOfReplayedRows {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1181,6 +1220,7 @@ module reachLogRetained {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1210,6 +1250,7 @@ module reachTruncFlag {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1239,6 +1280,7 @@ module reachCrashInRecovery {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1268,6 +1310,7 @@ module reachReopenAfterBackfill {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1297,6 +1340,7 @@ module reachReopenAfterSyncDb {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1326,6 +1370,7 @@ module reachReopenAfterSyncDbDropped {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1355,6 +1400,7 @@ module reachReopenAfterHeader {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1384,6 +1430,7 @@ module reachReopenAfterFsyncLog {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1413,6 +1460,7 @@ module reachReopenAfterTruncWal {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1443,6 +1491,7 @@ module reachReopenAfterSyncWalKept {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1473,6 +1522,7 @@ module reachReopenAfterSyncWalGone {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1502,6 +1552,7 @@ module reachReopenAfterReplay {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1532,6 +1583,7 @@ module reachCrashAtFsyncLogTorn {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1561,6 +1613,7 @@ module reachReopenAfterFsyncLogTorn {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1590,6 +1643,7 @@ module reachAppendErased {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1620,6 +1674,7 @@ module normal {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1649,6 +1704,7 @@ module normalPassive {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1680,6 +1736,7 @@ module reachRowsMatchOtherPoint {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1709,6 +1766,7 @@ module normalBackfillSkip {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1737,6 +1795,7 @@ module normalTwoCrashes {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1769,6 +1828,7 @@ module normalTwoCrashesSkip {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1797,6 +1857,7 @@ module normalTwoCrashesSkipFixed {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = true,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -1825,6 +1886,7 @@ module normalPartialBackfill {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -1862,6 +1924,7 @@ module fullFailedTruncate {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -1901,6 +1964,7 @@ module normalFailedTruncate {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -1943,6 +2007,7 @@ module fullWithReader {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -1981,6 +2046,7 @@ module normalWithReader {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2023,6 +2089,7 @@ module normalBackfillSkipFixed {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = true,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2052,6 +2119,7 @@ module fullBackfillSkip {
     SyncMode = "full",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2080,6 +2148,7 @@ module normalReadOnlyOpen {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2109,6 +2178,7 @@ module leadAFixed {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = true
   ).* from "./MvccRecovery"
 }
@@ -2138,6 +2208,7 @@ module reachReadOnlyWalOpenReplays {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = true
   ).* from "./MvccRecovery"
 }
@@ -2168,6 +2239,7 @@ module normalReadOnlyReadsWal {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = true
   ).* from "./MvccRecovery"
 }
@@ -2196,6 +2268,7 @@ module fullReadOnlyReadsWal {
     SyncMode = "full",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = true
   ).* from "./MvccRecovery"
 }
@@ -2225,6 +2298,7 @@ module reachReadOnlyWalOpenNormal {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = true
   ).* from "./MvccRecovery"
 }
@@ -2253,6 +2327,7 @@ module normalReadOnlyOpenWithWal {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2281,6 +2356,7 @@ module normalReadWriteOpenStrict {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2309,6 +2385,7 @@ module normalReadWriteOpen {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2337,6 +2414,7 @@ module normalNoLeak {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2365,6 +2443,7 @@ module normalNoLeakFixed {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2394,6 +2473,7 @@ module reachNormalLoss {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2423,6 +2503,7 @@ module reachBackfillSkipped {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2452,6 +2533,7 @@ module reachBackfillSkippedUnsynced {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2481,6 +2563,7 @@ module reachBackfillSkippedFixed {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = true,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2510,6 +2593,7 @@ module reachBackfillSkippedFull {
     SyncMode = "full",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2543,6 +2627,7 @@ module normalWithReaderTwoKeys {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2584,6 +2669,7 @@ module normalWithReaderTwoKeysFixed {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = true,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2626,6 +2712,7 @@ module fullWithReaderTwoKeys {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2665,6 +2752,7 @@ module normalPartialBackfillTwoKeys {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2703,6 +2791,7 @@ module reachSplitFloorGc {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ) as Recovery from "./MvccRecovery"
 
@@ -2746,6 +2835,7 @@ module reachReopenAfterCkSyncWalKept {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }
@@ -2775,6 +2865,141 @@ module reachReopenAfterCkSyncWalGone {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect no error: as normalTwoCrashesSkip, with FixCkSyncsWalBeforeLogTrunc, the
+// form of the fix in turso: fsync a dirty WAL right before the log truncate.
+// Invariants: TypeOK RunCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds
+module normalTwoCrashesSkipSyncBeforeTrunc {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 2,
+    MaxFails = 0,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = true,
+    FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = true,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect no error: as normalBackfillSkip, with FixCkSyncsWalBeforeLogTrunc, the
+// form of the fix in turso: fsync a dirty WAL right before the log truncate.
+// Invariants: TypeOK RunCorrect NormalPrefix
+module normalBackfillSkipSyncBeforeTrunc {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 3,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false, true),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = false,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = true,
+    FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = true,
+    ReadOnlyReadsWal = false
+  ).* from "./MvccRecovery"
+}
+
+// Expect no error: as normalWithReaderTwoKeys, with FixCkSyncsWalBeforeLogTrunc, the
+// form of the fix in turso: fsync a dirty WAL right before the log truncate.
+// Invariants: TypeOK RunCorrect DbFileReadsCorrect NormalPrefix NormalPrefixAtClock NormalRecoveryStable OpenSucceeds ReaderSnapshotCorrect ReaderPinCorrect ReaderLifecycleCorrect
+module normalWithReaderTwoKeysSyncBeforeTrunc {
+  import MvccRecovery(
+    Keys = Set("a", "b"),
+    MaxTs = 2,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(true),
+    OpenReadOnly = Set(false),
+    CheckpointKinds = Set("passive"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = true,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = false,
+    FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = true,
+    ReadOnlyReadsWal = false
+  ) as Recovery from "./MvccRecovery"
+
+  action Init = Recovery::Init
+  action Next = Recovery::NextWithReader
+  val TypeOK = Recovery::TypeOK
+  val RunCorrect = Recovery::RunCorrect
+  val DbFileReadsCorrect = Recovery::DbFileReadsCorrect
+  val NormalPrefix = Recovery::NormalPrefix
+  val NormalPrefixAtClock = Recovery::NormalPrefixAtClock
+  val NormalRecoveryStable = Recovery::NormalRecoveryStable
+  val OpenSucceeds = Recovery::OpenSucceeds
+  val ReaderSnapshotCorrect = Recovery::ReaderSnapshotCorrect
+  val ReaderPinCorrect = Recovery::ReaderPinCorrect
+  val ReaderLifecycleCorrect = Recovery::ReaderLifecycleCorrect
+}
+
+// Expect NeverWalSyncedBeforeTruncLog to fail: with FixCkSyncsWalBeforeLogTrunc
+// the fsync before the log truncate runs, so normalBackfillSkipSyncBeforeTrunc
+// passes for a reason.
+// Invariants: NeverWalSyncedBeforeTruncLog
+module reachWalSyncedBeforeTruncLog {
+  import MvccRecovery(
+    Keys = Set("a"),
+    MaxTs = 3,
+    MaxCheckpoints = 2,
+    MaxCrashes = 1,
+    MaxFails = 1,
+    InitFlag = true,
+    OpenFlags = Set(false, true),
+    OpenReadOnly = Set(false, true),
+    CheckpointKinds = Set("blocking", "passive", "truncflag"),
+    CrashOnlyWhenIdle = false,
+    TornHeaderGarbage = true,
+    Fix9770 = false,
+    FixBlockingStoreEmpty = false,
+    RecoveryOneTs = false,
+    FixStampBelowBoundary = false,
+    AsyncLogTruncate = false,
+    LogTruncateErrors = false,
+    SyncMode = "normal",
+    PassiveBackfillSkips = true,
+    FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = true,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 }

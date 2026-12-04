@@ -121,6 +121,11 @@ module MvccRecovery {
   const FixCkCommitSyncsWal: bool // The checkpoint pager commit fsyncs the WAL
                                  // also under NORMAL (pager.rs:4776 today
                                  // fsyncs only under FULL).
+  const FixCkSyncsWalBeforeLogTrunc: bool // Before the log truncate, the
+                                 // checkpoint fsyncs the WAL if it holds frames
+                                 // that no fsync covers (the Rust fix:
+                                 // CheckpointState::SyncWal, between SyncDbFile
+                                 // and TruncateLogicalLog).
   const ReadOnlyReadsWal: bool   // A read-only open reads committed WAL frames in
                                  // place instead of refusing them (Turso main
                                  // 4874c76f5, mod.rs:9252-9260). false: the
@@ -658,9 +663,31 @@ module MvccRecovery {
   // max_appended_commit_ts (logical_log.rs:1058-1095). The blocking kind
   // clears the whole log. The flag-on kinds keep it if one frame is above
   // the snapshot.
+  // The fix of FINDINGS rows 31 and 32: if the WAL holds frames that no fsync
+  // covers (a NORMAL pager commit and a backfill that copied no frame), fsync it
+  // before the log truncate. A crash after this step and before the truncate
+  // keeps the whole log.
+  action CkSyncWalBeforeTruncLog = all {
+    FixCkSyncsWalBeforeLogTrunc,
+    mode == "run",
+    ck.pc == "trunclog",
+    fs.walDisk < fs.wal.length(),
+    all {
+      fs' = { ...fs, walDisk: fs.wal.length() },
+      floor' = if (normal) maxI(floor, lastMeta(fs.metaMem, fs.wal)) else floor,
+      hist' = hist, ck' = ck,
+      reader' = reader,
+      mode' = mode, flag' = flag, clock' = clock, truth' = truth, store' = store,
+      durable' = durable, lg' = lg, cm' = cm, op' = op, cnt' = cnt,
+      leakSnap' = leakSnap, replayTop' = replayTop,
+      seen' = seen.union(Set("WalSyncedBeforeTruncLog")),
+    }
+  }
+
   action CkTruncLog = all {
     mode == "run",
     ck.pc == "trunclog",
+    FixCkSyncsWalBeforeLogTrunc implies fs.walDisk == fs.wal.length(),
     val clears = ck.kind == "blocking" or lg.maxApp <= ck.snap
     all {
       hist' = hist, floor' = floor,
@@ -1061,6 +1088,7 @@ module MvccRecovery {
     CkPublish,
     CkBackfill,
     CkSyncDb,
+    CkSyncWalBeforeTruncLog,
     CkTruncLog,
     nondet eraseNew = Bool.oneOf()
     CkTruncDone(eraseNew),
@@ -1270,6 +1298,8 @@ module MvccRecovery {
   val NeverBackfillSkipped: bool = not(seen.contains("BackfillSkipped"))
   // The same while some WAL frame is not durable.
   val NeverBackfillSkippedUnsynced: bool = not(seen.contains("BackfillSkippedUnsynced"))
+
+  val NeverWalSyncedBeforeTruncLog: bool = not(seen.contains("WalSyncedBeforeTruncLog"))
   // Under NORMAL a crash that keeps only fsynced data drops an acknowledged
   // log frame or an unsynced WAL frame.
   val NeverLostUnsynced: bool = not(seen.contains("LostUnsynced"))

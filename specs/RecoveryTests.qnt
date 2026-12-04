@@ -20,6 +20,7 @@ module recoveryFullTests {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -77,6 +78,7 @@ module recoveryNormalTests {
     SyncMode = "normal",
     PassiveBackfillSkips = true,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -278,6 +280,7 @@ module recoveryFullReaderTests {
     SyncMode = "full",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -431,6 +434,7 @@ module recoveryNormalReaderTests {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -498,6 +502,7 @@ module recoveryFailedTruncate {
     SyncMode = Mode,
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -673,6 +678,7 @@ module recoveryTwoKeyRule3 {
     SyncMode = Mode,
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
@@ -800,6 +806,7 @@ module recoveryNormalTwoKeyPrefixTests {
     SyncMode = "normal",
     PassiveBackfillSkips = false,
     FixCkCommitSyncsWal = false,
+    FixCkSyncsWalBeforeLogTrunc = false,
     ReadOnlyReadsWal = false
   ).* from "./MvccRecovery"
 
