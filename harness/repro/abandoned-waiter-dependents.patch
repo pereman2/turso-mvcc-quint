@@ -15,7 +15,7 @@ index 5b718a4d..c59e47a1 100644
              mvcc_store.publish_committed_tx(tx.value(), end_ts);
          }
 diff --git a/tests/integration/mvcc/group_commit.rs b/tests/integration/mvcc/group_commit.rs
-index a6f66915..00ff6a23 100644
+index a6f66915..00aa39e5 100644
 --- a/tests/integration/mvcc/group_commit.rs
 +++ b/tests/integration/mvcc/group_commit.rs
 @@ -886,3 +886,94 @@ impl File for SyncCountingFile {
@@ -30,7 +30,7 @@ index a6f66915..00ff6a23 100644
 +/// waits forever on `commit_dep_counter`.
 +#[test]
 +fn dropped_waiter_after_log_tx_releases_its_commit_dependents() {
-+    let mut db = MvccTestDbNoConn::new_with_random_db();
++    let db = MvccTestDbNoConn::new_with_random_db();
 +    let setup = db.connect();
 +    setup
 +        .execute("CREATE TABLE t (pk INTEGER PRIMARY KEY, v INTEGER)")
