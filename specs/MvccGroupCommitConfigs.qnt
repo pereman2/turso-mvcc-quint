@@ -22,7 +22,8 @@ module main {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -45,7 +46,8 @@ module mbt {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -70,7 +72,8 @@ module dropCommitsUnsynced {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -97,7 +100,8 @@ module dropResurrects {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -120,7 +124,8 @@ module noDrop {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -142,7 +147,8 @@ module noFullSyncWritten {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -165,7 +171,8 @@ module noDensePrefix {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -188,7 +195,8 @@ module noRetryHole {
     GuardRetryBlocksLead = true,
     GuardRetryHole = false,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -211,7 +219,8 @@ module noRetryBlocksLead {
     GuardRetryBlocksLead = false,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -235,7 +244,8 @@ module noHoleGuards {
     GuardRetryBlocksLead = false,
     GuardRetryHole = false,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -256,7 +266,8 @@ module reachBatchTwo {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -277,7 +288,8 @@ module reachRetry {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -298,7 +310,8 @@ module reachAbandon {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -319,7 +332,8 @@ module reachAbandonCommit {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -340,7 +354,8 @@ module reachSyncPrefix {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -361,7 +376,8 @@ module reachDropCommit {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -382,7 +398,8 @@ module reachNormalLeaderSyncs {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -403,7 +420,8 @@ module reachWriteRolledBack {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -424,7 +442,8 @@ module reachRollbackWritten {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -445,7 +464,8 @@ module reachAbandonRollback {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -466,7 +486,8 @@ module reachSkipDropped {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -487,7 +508,8 @@ module reachAllAcked {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -512,7 +534,8 @@ module direct {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -537,7 +560,8 @@ module directNoDrop {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -562,7 +586,8 @@ module directNoDepWait {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = false,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -584,7 +609,8 @@ module directNoDepWaitDurable {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = false,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -609,7 +635,8 @@ module directDropReadUnsynced {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -633,7 +660,8 @@ module directDropResurrects {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -655,7 +683,8 @@ module directFixSyncOnDrop {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -677,7 +706,8 @@ module mixed {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -699,7 +729,8 @@ module reachDirectDropCommit {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -721,7 +752,8 @@ module reachSpeculativeDone {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -743,7 +775,8 @@ module reachCoveredLater {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -765,7 +798,8 @@ module mbtDirect {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -791,7 +825,8 @@ module abandonStrandsDependent {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = false
+    FixAbandonNotifies = false,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -815,7 +850,8 @@ module abandonNotifies {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = true
+    FixAbandonNotifies = true,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
 
@@ -837,6 +873,79 @@ module reachAbandonDependent {
     GuardRetryBlocksLead = true,
     GuardRetryHole = true,
     GuardDepWait = true,
-    FixAbandonNotifies = true
+    FixAbandonNotifies = true,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect ReturnedRowsNotRolledBack to fail: a group commit becomes Preparing
+// and its COMMIT drops before its record is in the log, so it rolls back. A
+// reader that began in between gave that transaction's row to the client.
+// The reader aborts later, but the client already has the row.
+// Invariants: ReturnedRowsNotRolledBack
+module returnsRolledBackRows {
+  import MvccGroupCommit(
+    Txs = Set("a"),
+    FullTxs = Set("a"),
+    MaxTicket = 2,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: as returnsRolledBackRows, with two group transactions and
+// the fix. The reader holds its rows until each dependency is notified, and
+// aborts with no rows if one rolls back.
+// Invariants: TypeOK AckDurable AckLogged CommittedLogged OneFramePerTx DependentsNotified ReturnedRowsNotRolledBack
+module holdRows {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = true,
+    FixHoldRows = true
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: the non-group path with one reader and the fix. Drops
+// also stand for an fsync error.
+// Invariants: ReturnedRowsNotRolledBack
+module holdRowsDirect {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a"),
+    MaxTicket = 2,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set("a", "b"),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixHoldRows = true
   ).* from "./MvccGroupCommit"
 }

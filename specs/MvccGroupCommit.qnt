@@ -73,6 +73,12 @@ module MvccGroupCommit {
   const GuardDepWait: bool       // ReaderEnd waits until every dependency is
                                  // notified (mod.rs:3330).
 
+  // Proposed fix: a statement gives no row while its transaction has a
+  // dependency that is not notified (op_result_row and halt wait). false in
+  // the code today: the scan returns the rows of a Preparing transaction
+  // right away (mod.rs:11057).
+  const FixHoldRows: bool
+
   // Proposed fix: finish_abandoned_group_waiter (mod.rs:2279 on turso main
   // 267e8754) calls notify_committed_dependents before remove_tx, as
   // FinalizeCommit and cleanup_dropped_commit do. false in the code today.
@@ -103,8 +109,9 @@ module MvccGroupCommit {
               notified: bool, writing: int, rest: List[int], advanced: int, stop: bool }
   // pc: "idle", "read", "done", "aborted". saw: the transactions whose rows
   // the reader sees. deps: the Preparing ones among them. sawGone: the
-  // RolledBack ones.
-  type Reader = { pc: str, saw: Set[str], deps: Set[str], sawGone: Set[str] }
+  // RolledBack ones. returned: the statement gave its rows to the client.
+  type Reader = { pc: str, saw: Set[str], deps: Set[str], sawGone: Set[str],
+                  returned: bool }
   type Group = { next: int, durable: int, written: int, fullWritten: int,
                  pending: List[int], retry: Set[int], issued: str,
                  abandoned: Set[str] }
@@ -185,7 +192,8 @@ module MvccGroupCommit {
     disk' = List(),
     acked' = Set(),
     seen' = Set(),
-    rd' = Readers.mapBy(r => { pc: "idle", saw: Set(), deps: Set(), sawGone: Set() }),
+    rd' = Readers.mapBy(r => { pc: "idle", saw: Set(), deps: Set(), sawGone: Set(),
+                               returned: false }),
   }
 
   // BeginCommitLogicalLog, group path (mod.rs:3408, enqueue at
@@ -535,11 +543,13 @@ module MvccGroupCommit {
 
   action Read(r: str): bool = all {
     rd.get(r).pc == "idle",
+    val deps = Txs.filter(t => txs.get(t).st == "Preparing" and commitStarted(txs.get(t)))
     rd' = rd.set(r, { pc: "read",
       saw: Txs.filter(t => txs.get(t).st == "Committed" or
         (txs.get(t).st == "Preparing" and commitStarted(txs.get(t)))),
-      deps: Txs.filter(t => txs.get(t).st == "Preparing" and commitStarted(txs.get(t))),
-      sawGone: Txs.filter(t => txs.get(t).st == "RolledBack") }),
+      deps: deps,
+      sawGone: Txs.filter(t => txs.get(t).st == "RolledBack"),
+      returned: not(FixHoldRows) or deps.size() == 0 }),
     grp' = grp, lock' = lock, txs' = txs, recs' = recs, log' = log,
     unadvanced' = unadvanced, disk' = disk, acked' = acked, seen' = seen,
   }
@@ -554,7 +564,7 @@ module MvccGroupCommit {
         rd' = rd.set(r, { ...x, pc: "aborted" })
       else all {
         not(GuardDepWait) or x.deps.forall(d => txs.get(d).notified),
-        rd' = rd.set(r, { ...x, pc: "done" }),
+        rd' = rd.set(r, { ...x, pc: "done", returned: true }),
       },
     },
     grp' = grp, lock' = lock, txs' = txs, recs' = recs, log' = log,
@@ -645,6 +655,13 @@ module MvccGroupCommit {
     Readers.forall(r => rd.get(r).pc != "done" or
       rd.get(r).sawGone.forall(t =>
         not(recovered(true).contains(t)) and not(recovered(false).contains(t))))
+
+  // A client gets rows only of transactions that do not roll back. A reader
+  // that read a Preparing transaction aborts if that transaction rolls back,
+  // but the rows it gave before that are already with the client.
+  val ReturnedRowsNotRolledBack =
+    Readers.forall(r => not(rd.get(r).returned) or
+      rd.get(r).saw.forall(t => txs.get(t).st != "RolledBack"))
 
   val ReadersAgreeWithRecovery =
     ReadsSurvivePowerLoss and ReadsSurviveCrash and RecoveryKeepsReadAborts
