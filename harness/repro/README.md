@@ -3,6 +3,32 @@
 Each patch here adds Rust tests to a Turso checkout. The tests reproduce
 findings or check model behavior against the engine.
 
+## abandoned-waiter-dependents.patch
+
+The patch applies to turso main at `267e8754` (2026-12-04). It adds the test
+`dropped_waiter_after_log_tx_releases_its_commit_dependents` to
+`tests/integration/mvcc/group_commit.rs`, and the fix: one call to
+`notify_committed_dependents` in `finish_abandoned_group_waiter`
+(`core/mvcc/database/mod.rs`). It is `FINDINGS.md` row 33 (known issue
+#9236).
+
+The test parks two group commits `a` and `b` on the held commit lock. A third
+connection begins after both are `Preparing` and reads both rows, so it takes
+a commit dependency on each. Leader `a` issues `b`'s record, the `COMMIT` of
+`b` drops, and `a` finishes. Then the reader's `COMMIT` must finish.
+
+```bash
+git -C <turso> checkout 267e8754
+git -C <turso> apply <this repo>/harness/repro/abandoned-waiter-dependents.patch
+cd <turso>
+cargo test -p core_tester --test integration_tests dropped_waiter_after_log_tx -- --nocapture --test-threads=1
+```
+
+Without the `mod.rs` hunk the test panics at `remove_tx`
+(`commit_dep_set is not empty`, called from `finish_abandoned_group_waiter`),
+in the dev profile and with `--release`. With it, the test passes in 3 of 3
+runs.
+
 ## group-commit-rows-21-22.patch
 
 The patch applies to turso main at `ae2cb7388`. It adds three tests to

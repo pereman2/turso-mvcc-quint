@@ -367,6 +367,40 @@ Results are in `MODEL-GAPS.md`, gap 10. The model leaves out a write that
 completes after the COMMIT returned IO. The resurrect path of the direct case
 needs it, because the engine writes and marks the frame in one step.
 
+## Dependents of an abandoned waiter
+
+`finish_abandoned_group_waiter` (`mod.rs:2279` on turso main `267e8754`)
+makes an abandoned waiter `Committed`, publishes it and calls `remove_tx`. It
+does not call `notify_committed_dependents`, as `FinalizeCommit` (`mod.rs:4005`)
+and `cleanup_dropped_commit` (`mod.rs:7539`) do. A reader that read the waiter
+while it was `Preparing` took a commit dependency on it (`mod.rs:11486`), so
+the waiter's `commit_dep_set` is not empty. `remove_tx` asserts that it is
+empty (`mod.rs:7037`), and the leader panics. If the assert is compiled out,
+the reader's COMMIT stays in `WaitForDependencies` for ever (`mod.rs:3681`),
+because no path decrements its `commit_dep_counter` again.
+
+The spec gives the abandoned owner `notified: FixAbandonNotifies` in
+`MarkWritten`. The invariant `DependentsNotified` says that a transaction
+whose commit finished (pc `done` or `dropped`, state `Committed`) has
+notified each reader that depends on it. It is the safety form of the
+`remove_tx` assert.
+
+| Config | Fix | Result |
+|---|---|---|
+| `abandonStrandsDependent` | off (code today) | `DependentsNotified` fails (2,489 states) |
+| `abandonNotifies` | on | no error for the main invariants and `DependentsNotified` (10,289 states) |
+| `reachAbandonDependent` | on | `NeverAbandonDependent` fails: a reader finishes with a dependency on an abandoned waiter |
+
+These are the first configurations with two group transactions and a reader.
+`RecoveryKeepsReadAborts` is not in the `abandonNotifies` list, because it
+fails in the code today through the `dropResurrects` paths (`FINDINGS.md`
+row 20).
+
+The Rust test `dropped_waiter_after_log_tx_releases_its_commit_dependents`
+(`harness/repro/abandoned-waiter-dependents.patch`, `FINDINGS.md` row 33)
+panics in `remove_tx` on turso main `267e8754`, and passes with the one-line
+fix.
+
 ## Not modeled
 
 The spec leaves out these parts:
@@ -378,8 +412,7 @@ The spec leaves out these parts:
 - the checkpoint, with its log fsync and its log truncate
 - the log header
 - a reader that reads a row while a commit is in flight, as more than one
-  atomic step. `finish_abandoned_group_waiter` removes the transaction
-  without `notify_committed_dependents` (`mod.rs:1949`). A reader that read it
-  speculatively waits for ever in the model. Not verified on the engine.
+  atomic step. The missing notify of an abandoned waiter is now modeled: see
+  "Dependents of an abandoned waiter" below.
 - a lost wakeup in `park` (`group_commit.rs:105`). The spec has no liveness
   check.

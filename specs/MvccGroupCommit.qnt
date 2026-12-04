@@ -73,6 +73,11 @@ module MvccGroupCommit {
   const GuardDepWait: bool       // ReaderEnd waits until every dependency is
                                  // notified (mod.rs:3330).
 
+  // Proposed fix: finish_abandoned_group_waiter (mod.rs:2279 on turso main
+  // 267e8754) calls notify_committed_dependents before remove_tx, as
+  // FinalizeCommit and cleanup_dropped_commit do. false in the code today.
+  const FixAbandonNotifies: bool
+
   type Frame = { tx: str, ticket: int }
   type LogRec = { tx: str, full: bool }
   // pc: "active" (before BeginCommitLogicalLog), "await"
@@ -316,7 +321,8 @@ module MvccGroupCommit {
       unadvanced' = NoFrame,
       txs' = if (owner == t) txs.set(t, x2)
              else txs.set(t, x2).set(owner,
-               if (abandonedOwner) { ...o, appended: true, st: "Committed" }
+               if (abandonedOwner) { ...o, appended: true, st: "Committed",
+                                     notified: FixAbandonNotifies }
                else { ...o, appended: true }),
       seen' = seen.union(if (abandonedOwner) Set("abandonCommit") else Set()),
     },
@@ -643,6 +649,16 @@ module MvccGroupCommit {
   val ReadersAgreeWithRecovery =
     ReadsSurvivePowerLoss and ReadsSurviveCrash and RecoveryKeepsReadAborts
 
+  // A transaction whose commit finished (the statement returned or was
+  // dropped, and the transaction is Committed) has notified its dependents.
+  // The engine then removes it from txs, and remove_tx asserts that its
+  // commit_dep_set is empty (mod.rs:7037). Without the notify, a reader that
+  // read it speculatively waits in WaitForDependencies for ever.
+  val DependentsNotified =
+    Readers.forall(r => rd.get(r).pc != "read" or rd.get(r).deps.forall(d =>
+      not(txs.get(d).st == "Committed" and Set("done", "dropped").contains(txs.get(d).pc))
+      or txs.get(d).notified))
+
   // No transaction has two frames in the log.
   val OneFramePerTx =
     log.indices().forall(i => log.indices().forall(j =>
@@ -665,4 +681,10 @@ module MvccGroupCommit {
     Readers.forall(r => rd.get(r).pc != "done" or rd.get(r).deps.size() == 0)
   val NeverCoveredLater = not(seen.contains("coveredLater"))
   val NeverAllAcked = acked != Txs
+  // A reader finishes with a dependency on a dropped transaction that became
+  // Committed, after an abandoned waiter was finished by its leader.
+  val NeverAbandonDependent =
+    not(seen.contains("abandonCommit") and Readers.exists(r =>
+      rd.get(r).pc == "done" and rd.get(r).deps.exists(d =>
+        txs.get(d).pc == "dropped" and txs.get(d).st == "Committed")))
 }
