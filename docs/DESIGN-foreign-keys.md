@@ -26,6 +26,10 @@ The child insert check also writes the parent row with the same bytes (opcode `L
 
 The lock is exclusive, because MVCC has no shared row lock. Two concurrent transactions that insert child rows of the same parent now conflict.
 
+## Decision
+
+The person chose not to change the engine. [PR #13230](https://github.com/tursodatabase/turso/pull/13230) documents the limit and a workaround: each transaction that writes a child row first writes the parent row with `UPDATE parent SET id = id WHERE id = ?`. That is `FixLockParent` done by the application. After a write-write conflict the application must stop and retry, because the next statement would run alone in autocommit.
+
 ## Configurations
 
 | Module | Fix | Txs, children | Expect | Result |
