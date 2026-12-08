@@ -430,6 +430,56 @@ runs the reader's `SELECT` to its end in the `Read` step. At a rev with the
 fix, that `SELECT` waits for the writer, so the replay must hold the
 statement and finish it in `ReaderEnd`.
 
+## A dropped COMMIT that drives forward
+
+This is a proposed design, not the code. Today a dropped COMMIT cleans up
+from the state where it stopped: `cleanup_unfinished_commit`,
+`release_group_claim`, `cleanup_dropped_commit` and, for a waiter whose write
+is issued, `finish_abandoned_group_waiter` (`mod.rs:2138-2304` and
+`mod.rs:7519` on turso main `ab458123`). Rows 20, 21, 22 and 33 of
+`FINDINGS.md` come from these paths.
+
+In the design, the drop does not clean up. With `FixDriveForward`, the action
+`DropDrive` replaces `Drop` and `DropFinish`:
+
+- If no leader claimed the record yet (the ticket is still in `pending`, or a
+  direct commit has not issued `log_tx`), the transaction rolls back at once.
+  This is `drop_pending` and a rollback that no write can race with.
+- Else the transaction becomes an orphan. Nothing else changes. The orphan
+  takes the same actions as before, and `CommitEnd` does not add it to
+  `acked`. In the engine, the next statement of its connection or any commit
+  that would wait on it drives it.
+
+With `DriveFromPrepare`, the claim is the start of the commit, so a dropped
+COMMIT never rolls back. It ends as if its client had waited.
+
+`NoStuckOrphan` says that while an orphan has not finished, some transaction
+can take a step. Every pc other than "active" and "await" always has an
+enabled action, so this is the safety half of "an orphan finishes".
+`NoWaiterStuck` says the same for a commit whose statement is still there.
+With `DriveOnlyByOwner`, an orphan never acts: only its own connection would
+drive it, and that connection sends no other request.
+
+| Config | Design | Result |
+|---|---|---|
+| `driveForward` | claim point, 3 group commits | no error, also for `CommittedDurable`, `RecoveryNoRolledBack`, `NoStuckOrphan` and `NoWaiterStuck` (16,393 states) |
+| `driveForwardNoRetry` | as `driveForward`, retry guards off | no error, and `NeverRetry`, `NeverSyncPrefix`, `NeverAbandon` hold (16,393 states) |
+| `driveForwardReaders` | claim point, 2 group commits, a reader | no error, also for `DependentsNotified` and `ReadersAgreeWithRecovery` without `FixAbandonNotifies` (2,939 states) |
+| `driveForwardReturnsRolledBack` | claim point | `ReturnedRowsNotRolledBack` fails: a COMMIT that drops in the queue still rolls back (88 states) |
+| `driveFromPrepare` | Preparing point | no error, also for `ReturnedRowsNotRolledBack` (2,535 states) |
+| `driveForwardDirect` | claim point, the non-group path | no error (722 states) |
+| `reachOrphanDone` | claim point | `NeverOrphanDone` fails: an orphan is driven to its end |
+| `reachDropRollback` | claim point | `NeverDropRollback` fails: a drop before the claim rolls back |
+| `driveOnlyByOwner` | only the owner drives | `NoWaiterStuck` fails: a leader drops while it holds the commit lock, and the other commits wait for ever (83 states) |
+
+`driveForwardNoRetry` shows that the retry set, `dense_prefix_cap`,
+`SyncGroupPrefix` and the abandoned set exist only for drops. The model has no
+I/O error on a write, which is the other caller of these paths in the engine.
+
+The model has no conflict check, so in `driveFromPrepare` no transaction
+rolls back. In the engine a `Preparing` transaction can still fail its
+conflict check, so `ReturnedRowsNotRolledBack` also needs the fix of row 34.
+
 ## Not modeled
 
 The spec leaves out these parts:

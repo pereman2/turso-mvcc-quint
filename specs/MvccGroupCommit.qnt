@@ -84,6 +84,20 @@ module MvccGroupCommit {
   // FinalizeCommit and cleanup_dropped_commit do. false in the code today.
   const FixAbandonNotifies: bool
 
+  // Proposed design: a dropped COMMIT never cleans up partway. If no leader
+  // claimed its record yet, it rolls back at once (drop_pending). Else it
+  // becomes an orphan: the commit goes on with the same steps, driven by the
+  // next statement of its connection or by any commit that would wait on it,
+  // and it never returns success. With DriveFromPrepare the claim is the
+  // start of the commit (Preparing), so a dropped COMMIT never rolls back.
+  // false in the code today.
+  const FixDriveForward: bool
+  const DriveFromPrepare: bool
+  // Only the connection of a dropped COMMIT drives its orphan, on its next
+  // request, and that request never comes. Used to show why other commits
+  // must drive an orphan too.
+  const DriveOnlyByOwner: bool
+
   type Frame = { tx: str, ticket: int }
   type LogRec = { tx: str, full: bool }
   // pc: "active" (before BeginCommitLogicalLog), "await"
@@ -105,8 +119,11 @@ module MvccGroupCommit {
   // stop: the engine gives control back to its caller here. A parked
   // commit, a leader after it issued a waiter record or marked its own
   // record, and a finished or dropped statement. Only ReplaySegments reads it.
+  // orphan: the COMMIT statement dropped and the commit goes on without it
+  // (FixDriveForward).
   type Tx = { pc: str, ticket: int, st: str, appended: bool, led: bool,
-              notified: bool, writing: int, rest: List[int], advanced: int, stop: bool }
+              notified: bool, writing: int, rest: List[int], advanced: int, stop: bool,
+              orphan: bool }
   // pc: "idle", "read", "done", "aborted". saw: the transactions whose rows
   // the reader sees. deps: the Preparing ones among them. sawGone: the
   // RolledBack ones. returned: the statement gave its rows to the client.
@@ -185,7 +202,7 @@ module MvccGroupCommit {
     txs' = Txs.mapBy(t => { pc: "active", ticket: 0, st: "Preparing",
                              appended: false, led: false, notified: false,
                              writing: 0,
-                             rest: List(), advanced: 0, stop: true }),
+                             rest: List(), advanced: 0, stop: true, orphan: false }),
     recs' = Map(),
     log' = List(),
     unadvanced' = NoFrame,
@@ -412,10 +429,10 @@ module MvccGroupCommit {
       txs' = txs.set(t, { ...x, pc: "done", st: "Committed", notified: true,
                            stop: true }),
       lock' = if (lock == t) "" else lock,
-      acked' = acked.union(Set(t)),
+      acked' = if (x.orphan) acked else acked.union(Set(t)),
+      seen' = if (x.orphan) seen.union(Set("orphanDone")) else seen,
     },
     grp' = grp, recs' = recs, log' = log, unadvanced' = unadvanced, disk' = disk,
-    seen' = seen,
   }
 
   // cleanup_unfinished_commit (mod.rs:1846): release_group_claim
@@ -426,6 +443,7 @@ module MvccGroupCommit {
   action Drop(t: str): bool = all {
     rd' = rd,
     CanDrop,
+    not(FixDriveForward),
     not(ReplaySegments) or txs.get(t).stop,
     val x = txs.get(t)
     val owner = recs.get(x.writing).tx
@@ -470,6 +488,45 @@ module MvccGroupCommit {
         .union(if (rollOwner) Set("abandonRollback") else Set()),
     },
     recs' = recs, log' = log, unadvanced' = unadvanced, acked' = acked,
+  }
+
+  // A leader took the record of t out of the queue, or t issued its own
+  // log_tx on the direct path. From here on a rollback can race with the
+  // write (FINDINGS rows 20 and 22).
+  def claimed(t: str): bool =
+    val x = txs.get(t)
+    if (DriveFromPrepare) commitStarted(x)
+    else if (DirectTxs.contains(t)) Set("issued", "sync", "end", "commitEnd").contains(x.pc)
+    else Set("upgrade", "write", "issued", "sync", "prefix", "prefixSynced", "end",
+             "commitEnd").contains(x.pc)
+      or (x.pc == "await" and not(grp.pending.indices().exists(i => grp.pending[i] == x.ticket)))
+
+  // The proposed drop (FixDriveForward). Unclaimed: drop_pending takes the
+  // ticket out of the queue, or a direct commit releases the lock before
+  // log_tx, and the transaction rolls back. Claimed: only orphan changes.
+  action DropDrive(t: str): bool = all {
+    rd' = rd,
+    FixDriveForward,
+    CanDrop,
+    not(ReplaySegments) or txs.get(t).stop,
+    val x = txs.get(t)
+    all {
+      not(x.orphan),
+      commitStarted(x),
+      not(Set("done", "dropped").contains(x.pc)),
+      if (claimed(t)) all {
+        txs' = txs.set(t, { ...x, orphan: true }),
+        grp' = grp, lock' = lock,
+        seen' = seen.union(Set("orphan")),
+      } else all {
+        txs' = txs.set(t, { ...x, pc: "dropped", st: "RolledBack", led: false, stop: true }),
+        grp' = if (x.pc == "await") { ...grp, pending: removeFrom(grp.pending, x.ticket) }
+               else grp,
+        lock' = if (lock == t) "" else lock,
+        seen' = seen.union(Set("dropRollback")),
+      },
+    },
+    recs' = recs, log' = log, unadvanced' = unadvanced, disk' = disk, acked' = acked,
   }
 
   // The second half of cleanup_dropped_commit: abandon_if_issued
@@ -575,6 +632,7 @@ module MvccGroupCommit {
     nondet t = Txs.oneOf()
     all {
       not(ReplaySegments) or Txs.forall(u => u == t or txs.get(u).stop),
+      not(DriveOnlyByOwner and txs.get(t).orphan),
       any {
         Enqueue(t),
         DirectLock(t),
@@ -591,6 +649,7 @@ module MvccGroupCommit {
         CommitEnd(t),
         Drop(t),
         DropFinish(t),
+        DropDrive(t),
       }
     }
   }
@@ -681,6 +740,33 @@ module MvccGroupCommit {
     log.indices().forall(i => log.indices().forall(j =>
       i == j or log[i].tx != log[j].tx))
 
+  // The actions that t can take now, for the stuck check below. Every pc
+  // that is not listed here or in "await" has an action that is always
+  // enabled.
+  def canMove(t: str): bool =
+    val x = txs.get(t)
+    if (x.pc == "active")
+      if (DirectTxs.contains(t)) lock == "" else grp.next < MaxTicket
+    else if (x.pc == "await")
+      grp.durable >= x.ticket or grp.retry.contains(x.ticket) or
+      (lock == "" and (((not(GuardRetryBlocksLead) or grp.retry.size() == 0)
+                        and grp.pending.length() > 0) or grp.written > grp.durable))
+    else not(Set("done", "dropped").contains(x.pc))
+
+  // An orphan that has not finished can always be driven: some transaction
+  // can take a step. With FixDriveForward an orphan is driven by whoever
+  // runs next, so this is the safety half of "an orphan finishes".
+  val NoStuckOrphan =
+    Txs.exists(t => txs.get(t).orphan and txs.get(t).pc != "done")
+      implies Txs.exists(t => canMove(t))
+
+  // A commit whose statement is still there is never left waiting with no
+  // transaction able to step: some transaction that can be driven can move.
+  val NoWaiterStuck =
+    Txs.exists(t => not(txs.get(t).orphan) and commitStarted(txs.get(t))
+                    and not(Set("done", "dropped").contains(txs.get(t).pc)))
+      implies Txs.exists(t => not(DriveOnlyByOwner and txs.get(t).orphan) and canMove(t))
+
   // Reachability checks. Each must fail.
   val NeverBatchTwo = not(seen.contains("batch2"))
   val NeverRetry = not(seen.contains("retry"))
@@ -698,6 +784,8 @@ module MvccGroupCommit {
     Readers.forall(r => rd.get(r).pc != "done" or rd.get(r).deps.size() == 0)
   val NeverCoveredLater = not(seen.contains("coveredLater"))
   val NeverAllAcked = acked != Txs
+  val NeverOrphanDone = not(seen.contains("orphanDone"))
+  val NeverDropRollback = not(seen.contains("dropRollback"))
   // A reader finishes with a dependency on a dropped transaction that became
   // Committed, after an abandoned waiter was finished by its leader.
   val NeverAbandonDependent =

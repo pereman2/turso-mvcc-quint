@@ -76,7 +76,8 @@ There are six specs in this folder.
   loss drops the reader. `RecoveryTests.qnt` holds the deterministic replays.
   `DESIGN-recovery.md` gives its configurations and results.
 - Group commit (`MvccGroupCommit.qnt`): the commit queue, the leader batch,
-  the retry path, the log fsync and dropped COMMIT statements. The main
+  the retry path, the log fsync and dropped COMMIT statements, and a
+  proposed design in which a dropped COMMIT is driven forward. The main
   configuration has 3 transactions (2 FULL, 1 NORMAL) and 4 tickets. TLC
   explores 157,611 states in about 10 seconds on a Mac. It has no readers and no
   checkpoint. `DESIGN-group-commit.md` gives its configurations and results.

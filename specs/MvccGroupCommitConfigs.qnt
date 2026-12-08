@@ -23,6 +23,9 @@ module main {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -47,6 +50,9 @@ module mbt {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -73,6 +79,9 @@ module dropCommitsUnsynced {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -101,6 +110,9 @@ module dropResurrects {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -125,6 +137,9 @@ module noDrop {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -148,6 +163,9 @@ module noFullSyncWritten {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -172,6 +190,9 @@ module noDensePrefix {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -196,6 +217,9 @@ module noRetryHole {
     GuardRetryHole = false,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -220,6 +244,9 @@ module noRetryBlocksLead {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -245,6 +272,9 @@ module noHoleGuards {
     GuardRetryHole = false,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -267,6 +297,9 @@ module reachBatchTwo {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -289,6 +322,9 @@ module reachRetry {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -311,6 +347,9 @@ module reachAbandon {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -333,6 +372,9 @@ module reachAbandonCommit {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -355,6 +397,9 @@ module reachSyncPrefix {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -377,6 +422,9 @@ module reachDropCommit {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -399,6 +447,9 @@ module reachNormalLeaderSyncs {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -421,6 +472,9 @@ module reachWriteRolledBack {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -443,6 +497,9 @@ module reachRollbackWritten {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -465,6 +522,9 @@ module reachAbandonRollback {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -487,6 +547,9 @@ module reachSkipDropped {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -509,6 +572,9 @@ module reachAllAcked {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -535,6 +601,9 @@ module direct {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -561,6 +630,9 @@ module directNoDrop {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -587,6 +659,9 @@ module directNoDepWait {
     GuardRetryHole = true,
     GuardDepWait = false,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -610,6 +685,9 @@ module directNoDepWaitDurable {
     GuardRetryHole = true,
     GuardDepWait = false,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -636,6 +714,9 @@ module directDropReadUnsynced {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -661,6 +742,9 @@ module directDropResurrects {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -684,6 +768,9 @@ module directFixSyncOnDrop {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -707,6 +794,9 @@ module mixed {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -730,6 +820,9 @@ module reachDirectDropCommit {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -753,6 +846,9 @@ module reachSpeculativeDone {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -776,6 +872,9 @@ module reachCoveredLater {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -799,6 +898,9 @@ module mbtDirect {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -826,6 +928,9 @@ module abandonStrandsDependent {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -851,6 +956,9 @@ module abandonNotifies {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = true,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -874,6 +982,9 @@ module reachAbandonDependent {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = true,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -899,6 +1010,9 @@ module returnsRolledBackRows {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
@@ -923,6 +1037,9 @@ module holdRows {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = true,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = true
   ).* from "./MvccGroupCommit"
 }
@@ -946,6 +1063,255 @@ module holdRowsDirect {
     GuardRetryHole = true,
     GuardDepWait = true,
     FixAbandonNotifies = false,
+    FixDriveForward = false,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
     FixHoldRows = true
+  ).* from "./MvccGroupCommit"
+}
+
+// The proposed design for partial execution (FixDriveForward): a dropped
+// COMMIT rolls back only while no leader has claimed its record. After the
+// claim it becomes an orphan that runs the normal steps to the end, driven
+// by whoever runs next, and never returns success. The modules below check
+// it against the invariants that the code today breaks.
+
+// Expect no error: as main, with the design. The invariants that fail in the
+// code today (CommittedDurable, RecoveryNoRolledBack) hold, and an orphan
+// that has not finished can always be driven.
+// Invariants: TypeOK AckDurable AckLogged CommittedDurable CommittedLogged RecoveryNoRolledBack OneFramePerTx NoStuckOrphan NoWaiterStuck
+module driveForward {
+  import MvccGroupCommit(
+    Txs = Set("a", "b", "c"),
+    FullTxs = Set("a", "c"),
+    MaxTicket = 4,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set(),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: as driveForward, with the retry guards off. With the
+// design no drop requests a retry or leaves a written prefix unsynced, so
+// the retry set, the dense prefix cap and SyncGroupPrefix are not needed.
+// Invariants: TypeOK AckDurable AckLogged CommittedDurable CommittedLogged RecoveryNoRolledBack OneFramePerTx NoStuckOrphan NeverRetry NeverSyncPrefix NeverAbandon
+module driveForwardNoRetry {
+  import MvccGroupCommit(
+    Txs = Set("a", "b", "c"),
+    FullTxs = Set("a", "c"),
+    MaxTicket = 4,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set(),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = false,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = false,
+    GuardRetryHole = false,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: the design with two group commits and a reader. Readers
+// agree with recovery and every dependency is notified, without the
+// FixAbandonNotifies patch.
+// Invariants: TypeOK AckDurable AckLogged CommittedDurable CommittedLogged RecoveryNoRolledBack OneFramePerTx NoStuckOrphan DependentsNotified ReadersAgreeWithRecovery
+module driveForwardReaders {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect ReturnedRowsNotRolledBack to fail: with the claim as the point of
+// no return, a COMMIT that drops while it waits in the queue still rolls
+// back, and a reader can have given its rows to the client.
+// Invariants: ReturnedRowsNotRolledBack
+module driveForwardReturnsRolledBack {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: the point of no return is the start of the commit, so a
+// dropped COMMIT never rolls back, and a reader never gives rows of a rolled
+// back transaction (no other abort is modeled).
+// Invariants: TypeOK AckDurable AckLogged CommittedDurable CommittedLogged RecoveryNoRolledBack OneFramePerTx NoStuckOrphan DependentsNotified ReadersAgreeWithRecovery ReturnedRowsNotRolledBack
+module driveFromPrepare {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = true,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect no error: the design on the non-group path with a reader. a is
+// FULL, b is NORMAL.
+// Invariants: TypeOK AckDurable AckLogged CommittedDurable CommittedLogged RecoveryNoRolledBack OneFramePerTx NoStuckOrphan DependentsNotified ReadersAgreeWithRecovery
+module driveForwardDirect {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a"),
+    MaxTicket = 2,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set("a", "b"),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect NeverOrphanDone to fail: a dropped COMMIT is driven to its end.
+// Invariants: NeverOrphanDone
+module reachOrphanDone {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect NeverDropRollback to fail: a COMMIT that drops before the claim
+// rolls back.
+// Invariants: NeverDropRollback
+module reachDropRollback {
+  import MvccGroupCommit(
+    Txs = Set("a", "b"),
+    FullTxs = Set("a", "b"),
+    MaxTicket = 3,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set("r"),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = false,
+    FixHoldRows = false
+  ).* from "./MvccGroupCommit"
+}
+
+// Expect NoWaiterStuck to fail: as driveForward, but only the connection of
+// a dropped COMMIT drives its orphan, and it never sends another request. A
+// leader that dropped holds the commit lock, and the other commits wait for
+// ever.
+// Invariants: NoWaiterStuck
+module driveOnlyByOwner {
+  import MvccGroupCommit(
+    Txs = Set("a", "b", "c"),
+    FullTxs = Set("a", "c"),
+    MaxTicket = 4,
+    CanDrop = true,
+    ReplaySegments = false,
+    DirectTxs = Set(),
+    Readers = Set(),
+    FixSyncOnDrop = false,
+    GuardDensePrefix = true,
+    GuardFullSyncWritten = true,
+    GuardRetryBlocksLead = true,
+    GuardRetryHole = true,
+    GuardDepWait = true,
+    FixAbandonNotifies = false,
+    FixDriveForward = true,
+    DriveFromPrepare = false,
+    DriveOnlyByOwner = true,
+    FixHoldRows = false
   ).* from "./MvccGroupCommit"
 }
