@@ -93,7 +93,7 @@ turso PR #7268 removed `read_set: SkipSet<RowID>`. `MvStore::read` inserted each
 4. Per-table stamps, the COMMIT check, the error, tests, docs: 900 to 1,300.
 5. Simulator checker, shuttle tests, benchmark numbers: 400 to 700.
 
-Open: whether the FK check at COMMIT follows `foreign_keys` (one range per FK check) or only SERIALIZABLE.
+Decided (Pere, 2026-12-08): the FK check at COMMIT follows `foreign_keys`, at every level. It records one range per FK check, not per row read, and its cost is measured before it lands.
 
 ## Not modeled
 
