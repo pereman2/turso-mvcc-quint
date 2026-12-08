@@ -90,10 +90,10 @@ There are eight specs in this folder.
   results.
 - Serializable (`MvccSerializable.qnt`): a design study, not in turso. Reads,
   writes and the FK checks, COMMIT in three steps (end timestamp, validation,
-  commit), and three validation rules: SI, Hekaton read ranges and FK reads
-  only. `Serializable` checks the serialization graph of the committed
-  transactions. The main configuration has 3 transactions and 2 rows
-  (18,309,538 states). `DESIGN-serializable.md` gives its configurations and
+  commit), two levels per transaction and the FK check at COMMIT, with speculative reads, GC Rules 2 and 3, table stamps and scans.
+  `Serializable` checks the serialization graph of the committed
+  transactions. The main configuration has 3 transactions and 2 keys
+  (21,814,885 states). `DESIGN-serializable.md` gives its configurations and
   results.
 
 The row and sequence specs also model a checkpoint on the connection of an

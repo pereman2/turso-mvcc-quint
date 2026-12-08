@@ -20,21 +20,28 @@ The FK slice uses the same check at SI, only for the cursors that FK checks open
 
 ## Configurations
 
-| Module | Rule | Txs, rows | Expect | Result |
-|--------|------|-----------|--------|--------|
-| `main` | read ranges | 3, x and y, 2 statements each | no error for `TypeOK`, `Serializable`, `ReadOnlyNeverAborts` | no error (18,309,538 states, 375 s on 4 workers) |
-| `writeSkew` | SI | 2, x and y | `Serializable` fails | fails |
-| `falseAbort` | read ranges | 2, x and y | `NoFalseAbort` fails | fails |
-| `ignorePreparing` | read ranges, Preparing writers not seen | 2, x and y | `Serializable` fails | fails |
-| `fkSi` | SI | 2, p and c1 | `NoOrphan` fails | fails |
-| `fkOnly` | FK reads only | 3, p, c1 and c2 | no error for `TypeOK`, `NoOrphan`, `ReadOnlyNeverAborts` | no error (122,788 states) |
-| `fkOnlyChildWritersOverlap` | FK reads only | 2, p, c1 and c2 | `ChildWritersSerialize` fails | fails: two child writers of p both commit |
-| `fkOnlyNotSerializable` | FK reads only | 2, x and y | `Serializable` fails | fails |
-| `fkSer` | read ranges | 3, p, c1 and c2 | no error for `TypeOK`, `NoOrphan`, `Serializable` | no error (122,788 states) |
+The spec has two levels per transaction (`SerTxs`), the FK check at COMMIT at both levels (`FkCheck`, it follows `foreign_keys`), speculative reads with commit dependencies (`Speculative`), GC Rules 2 and 3 with a B-tree fallback (`Gc`), table stamps (`UseStamp`, `StampAtPrepare`) and ordered scans with phantoms. TLC on 4 workers. For a configuration that must fail, the count is the states TLC explored before the violation, and it changes a little between runs.
+
+| Module | Rules | Txs | Expect | Result |
+|--------|-------|-----|--------|--------|
+| `main` | all SERIALIZABLE, scans on 2 keys, stamps | 3, 2 statements | no error for `TypeOK`, `Serializable`, `ReadOnlyNeverAborts`, `StampAgrees` | no error (21,814,885 states, 551 s) |
+| `speculative` | speculative reads and commit dependencies | 3, 1 statement | no error for `TypeOK`, `Serializable`, `DepsCommitFirst`, `StampAgrees` | no error (1,813,009 states) |
+| `gc` | GC between all steps, speculative reads | 2, 2 statements | no error for `TypeOK`, `Serializable`, `RetainsCommitsAfterBegin` | no error (230,678 states) |
+| `eagerGc` | GC that ignores live transactions | 2 | `RetainsCommitsAfterBegin` fails | fails |
+| `stampAtFinish` | stamp bumped at Finish, not when the end timestamp is taken | 2 | `StampAgrees` fails | fails |
+| `writeSkew` | REPEATABLE READ (turso main) | 2 | `Serializable` fails | fails |
+| `mixedLevels` | one SERIALIZABLE, one REPEATABLE READ | 2 | `Serializable` fails | fails |
+| `falseAbort` | SERIALIZABLE | 2 | `NoFalseAbort` fails | fails |
+| `ignorePreparing` | validation that sees only committed writers | 2 | `Serializable` fails | fails |
+| `fkSi` | REPEATABLE READ, no FK check | 2 | `NoOrphan` fails | fails |
+| `fkCheck` | REPEATABLE READ with the FK check, speculative reads, GC | 3, 2 statements | no error for `TypeOK`, `NoOrphan`, `ReadOnlyNeverAborts`, `StampAgrees`, `RetainsCommitsAfterBegin` | no error (1,509,674 states) |
+| `fkCheckChildWritersOverlap` | REPEATABLE READ with the FK check | 2 | `ChildWritersSerialize` fails | fails: two child writers of p both commit |
+| `fkCheckNotSerializable` | REPEATABLE READ with the FK check | 2 | `Serializable` fails | fails |
+| `fkSer` | SERIALIZABLE with the FK actions | 3, 2 statements | no error for `TypeOK`, `NoOrphan`, `Serializable` | no error (122,788 states) |
 
 `Serializable` builds the direct serialization graph (Adya) of the committed transactions from the timestamps: ww when both wrote a row, wr when the reader began after the writer ended, rw when the writer ended after the reader began. It checks that the graph has no cycle. `NoFalseAbort` says that each validation abort closes a cycle with the committed transactions. It fails because Hekaton aborts on one rw edge: a reads x, b writes x and commits, a writes y and fails, but a then b is serial. PostgreSQL SSI commits a here, because it needs two adjacent rw edges.
 
-`ignorePreparing` shows why validation must treat a Preparing writer with a lower end timestamp as committed: two transactions that each read the row the other writes take their end timestamps, validate before either commits, and both commit.
+`ignorePreparing` shows why validation must treat a Preparing writer with an end timestamp in the window as committed. `stampAtFinish` shows that the table stamp must be bumped when the writer takes its end timestamp, inside the clock lock: a stamp bumped at Finish misses a writer that is still Preparing, and validation skips a conflict. `eagerGc` shows that the check depends on GC keeping every version committed after the oldest live begin, which `gc_removed_only_dead_versions` states in turso. `mixedLevels` is the documented limit: the level promises a serial order only when every writer runs at SERIALIZABLE, as in PostgreSQL.
 
 ## Comparison
 
@@ -97,7 +104,5 @@ Decided (Pere, 2026-12-08): the FK check at COMMIT follows `foreign_keys`, at ev
 
 ## Not modeled
 
-- Speculative reads of a Preparing writer: Begin waits until no transaction is Preparing. Commit dependencies.
-- GC and the checkpoint. The check depends on the GC rule above.
-- Ranges wider than one key, cursors, the log. Rows have only an existence bit, so each write changes the key.
-- Mixed modes. With an SI writer, read-only transactions are not serializable.
+- Cursors that stop inside a range, savepoints, the log, the checkpoint copy to the B-tree beyond Rule 3.
+- Rows have only an existence bit, so each write changes the key. The FK existence check and a non-key update of a parent are tested in turso, not here.
