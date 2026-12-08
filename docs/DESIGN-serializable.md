@@ -49,13 +49,51 @@ The FK slice uses the same check at SI, only for the cursors that FK checks open
 
 Published costs: Hekaton's optimistic scheme loses 10% to 19% throughput at serializable against read committed (Larson et al., Table 3). PostgreSQL SSI costs under 7% against SI, with a serialization failure rate of 0.03% on RUBiS against 0.004% for SI (Ports and Grittner, VLDB 2012, sections 1 and 8). Turso cost is not measured.
 
-## Recommendation
+## Plan
 
-1. FK check at COMMIT under MVCC, at SI. It keeps FKs intact as PostgreSQL and MySQL do, two child writers of one parent both commit, and it builds the range check. About 600 to 900 lines with tests (guess).
-2. Opt-in serializable: ranges on every cursor, read-only skip, a cap that widens ranges to the whole table, syntax and docs. About 1,000 to 1,600 lines (guess).
-3. A serializability checker for the concurrent simulator, and a measure of the cost.
+Pere's rules (2026-12-08): a setting that looks like PostgreSQL, read tracking off by default at zero cost, the best performance when on, and tests and a spec that cover everything.
 
-SSI only if a workload shows that Hekaton aborts hurt.
+### The old read_set
+
+turso PR #7268 removed `read_set: SkipSet<RowID>`. `MvStore::read` inserted each visible row into it, for every transaction, and nothing read it. Removing it made a 1,000-row batch read 41% faster (`perf/query-batch`). Its faults, and the rule each gives:
+
+| Fault | Rule |
+|-------|------|
+| Work for each row: a skiplist insert, an allocation, a dedup | Work for each seek only. The cursor ends a range from its own position when it seeks again, closes or reaches the end |
+| A shared concurrent set written from the read path | A `Vec` in the cursor, moved to the transaction once at close |
+| Always on | Only at SERIALIZABLE, and not for READ ONLY transactions or autocommit statements with no write. Off is a `None` in the cursor, tested once per seek |
+| Point reads only, no check used it | Key ranges, which cover phantoms, and the COMMIT check, in the same PR |
+
+### The setting
+
+- SQLite frontend: `PRAGMA default_transaction_isolation = 'serializable'` (connection), `PRAGMA transaction_isolation = 'serializable'` (next or current transaction, before its first read), values `'repeatable read'` (default, SI) and `'serializable'`.
+- PostgreSQL frontend: accept `BEGIN ISOLATION LEVEL SERIALIZABLE` and `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`, which fail with 0A000 today (postgres/parser/translator.rs:9635), add `SET default_transaction_isolation`. The abort is SQLSTATE 40001. READ COMMITTED and READ UNCOMMITTED still fail with 0A000.
+
+### Fast when on
+
+- Each table and index keeps the end_ts of its last commit. Validation skips the ranges of a table with no commit after begin_ts: one atomic load per table in the common case.
+- Only tables with a newer commit walk their ranges, in memory only.
+- Adjacent ranges merge in the cursor. A cap per table widens its ranges to the whole table.
+- A commit with an empty write set drops its ranges and does not validate.
+
+### Spec and tests
+
+- Quint: speculative reads and commit dependencies, GC Rules 2 and 3 and a checkpoint during the transaction, ordered keys and ranges with phantoms, the per-table stamp (same result as the full walk), mixed levels, READ ONLY and autocommit reads.
+- Rust specs: `gc_version_chain` keeps every version that began or ended after the low-water mark. The check runs after Preparing and before the log record, only at SERIALIZABLE.
+- Integration tests: write skew, phantoms, the 32 FK schedules of the lock branch, two child inserts that both commit, read-only never aborts, checkpoint and GC during the transaction, a lower Preparing writer, an abandoned commit, `ROLLBACK TO`, a prepared statement at both levels. PostgreSQL conformance for the statements and 40001.
+- `tests/integration/mvcc/cost_scaling.rs`: zero ranges at REPEATABLE READ, ranges grow with seeks and not rows at SERIALIZABLE, constant validation work when no table changed.
+- Concurrent simulator with a serializability checker, shuttle tests.
+- Performance: `perf/query-batch` and callgrind instructions per row equal to main at REPEATABLE READ, and measured at SERIALIZABLE with a point-lookup, a join and the memory benchmark.
+
+### Pull requests (sizes are guesses)
+
+1. This spec extended (here, no PR): 400 to 600 lines.
+2. The setting in both frontends and docs; SERIALIZABLE fails until 4: 400 to 600.
+3. Range recording behind the level, with the zero-cost checks: 500 to 800.
+4. Per-table stamps, the COMMIT check, the error, tests, docs: 900 to 1,300.
+5. Simulator checker, shuttle tests, benchmark numbers: 400 to 700.
+
+Open: whether the FK check at COMMIT follows `foreign_keys` (one range per FK check) or only SERIALIZABLE.
 
 ## Not modeled
 
