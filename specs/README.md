@@ -14,6 +14,7 @@ result.
 | `MvccRecovery.qnt` | `MvccRecoveryConfigs.qnt` | `DESIGN-recovery.md` |
 | `MvccGroupCommit.qnt` | `MvccGroupCommitConfigs.qnt` | `DESIGN-group-commit.md` |
 | `MvccPassiveIndex.qnt` | `MvccPassiveIndexConfigs.qnt` | `DESIGN-indexes.md` |
+| `MvccSerializable.qnt` | `MvccSerializableConfigs.qnt` | `DESIGN-serializable.md` |
 
 A configurations file has one module for each configuration. The module sets
 the constants of the spec. The module named `main` is the main configuration
@@ -35,7 +36,7 @@ These results are evidence within these bounds and this model, not proof.
 
 ### What is modeled
 
-There are six specs in this folder.
+There are eight specs in this folder.
 
 - Rows (`MvccPassiveCheckpoint.qnt`): version chains, the logical log, WAL
   frames, the database file, writers, the checkpoint and GC. The main
@@ -86,6 +87,13 @@ There are six specs in this folder.
   write-write conflict at the statement and at COMMIT. `FixLockParent` is the
   fix of issue #5955. The main configuration has 3 transactions and 2 child
   rows (3,241 states). `DESIGN-foreign-keys.md` gives its configurations and
+  results.
+- Serializable (`MvccSerializable.qnt`): a design study, not in turso. Reads,
+  writes and the FK checks, COMMIT in three steps (end timestamp, validation,
+  commit), and three validation rules: SI, Hekaton read ranges and FK reads
+  only. `Serializable` checks the serialization graph of the committed
+  transactions. The main configuration has 3 transactions and 2 rows
+  (18,309,538 states). `DESIGN-serializable.md` gives its configurations and
   results.
 
 The row and sequence specs also model a checkpoint on the connection of an
